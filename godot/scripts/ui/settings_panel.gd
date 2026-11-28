@@ -69,6 +69,7 @@ func _ready() -> void:
 	_toggle(g, "Вертикальна синхронізація", "vsync")
 	_toggle(g, "Показувати FPS", "show_fps")
 	_toggle(g, "Автозбереження", "auto_save")
+	_toggle(g, "💬 Балачки супутників і Люмі в дорозі", "chatter")
 
 	var a := _page(tabs, "Звук")
 	_slider(a, "🎵 Музика", "music_vol", 0.0, 1.0, 0.05, true)

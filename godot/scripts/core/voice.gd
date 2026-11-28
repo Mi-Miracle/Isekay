@@ -158,7 +158,7 @@ func say(who: String, text: String, gender: String = "") -> void:
 func say_more(who: String, text: String, gender: String = "") -> void:
 	if mode() != "neural" or not installed() or volume() <= 0.01:
 		return
-	var clean := text.replace("«", "").replace("»", "").replace("*", "").replace("✨", "").strip_edges()
+	var clean := speakable(text.replace("«", "").replace("»", "").replace("*", "").replace("✨", "").strip_edges())
 	var re := RegEx.create_from_string("[^\\p{L}\\p{N}\\s\\.,!?:;'’\\-—…]")
 	clean = re.sub(clean, "", true).strip_edges().left(600)
 	if clean == "":
@@ -525,3 +525,159 @@ func _exit_tree() -> void:
 		_thread.wait_to_finish()
 	if _srv_thread != null:
 		_srv_thread.wait_to_finish()
+
+
+# ---------------------------------------------------------------- текст → мовлення
+
+## Модель знає лише українські літери: цифри, латиницю й знаки (%, +, ×, /) розгортаємо в слова.
+const _ONES_M := ["нуль", "один", "два", "три", "чотири", "п'ять", "шість", "сім", "вісім", "дев'ять"]
+const _ONES_F := ["нуль", "одна", "дві", "три", "чотири", "п'ять", "шість", "сім", "вісім", "дев'ять"]
+const _TEENS := ["десять", "одинадцять", "дванадцять", "тринадцять", "чотирнадцять", "п'ятнадцять", "шістнадцять", "сімнадцять", "вісімнадцять", "дев'ятнадцять"]
+const _TENS := ["", "", "двадцять", "тридцять", "сорок", "п'ятдесят", "шістдесят", "сімдесят", "вісімдесят", "дев'яносто"]
+const _HUNDREDS := ["", "сто", "двісті", "триста", "чотириста", "п'ятсот", "шістсот", "сімсот", "вісімсот", "дев'ятсот"]
+const _LATIN := {"a": "а", "b": "бе", "c": "це", "d": "де", "e": "е", "f": "еф", "g": "ге", "h": "аш", "i": "і", "j": "йот", "k": "ка", "l": "ел", "m": "ем",
+	"n": "ен", "o": "о", "p": "пе", "q": "ку", "r": "ер", "s": "ес", "t": "те", "u": "у", "v": "ве", "w": "дабл-ю", "x": "ікс", "y": "ігрек", "z": "зет"}
+const _WORDS := {"xp": "досвіду", "hp": "здоров'я", "mp": "мани", "ok": "окей", "npc": "неписі", "twitch": "твіч", "github": "гітхаб", "boss": "бос", "wasd": "васд",
+	"lol": "лол", "omg": "о боже", "gg": "ґе ґе", "lumi": "люмі", "shift": "шифт", "esc": "ескейп", "kawaii": "кавай", "senpai": "семпай", "chan": "чан", "kun": "кун"}
+## Слова жіночого роду після числа: «одна монета», «дві хвилини».
+const _FEM := ["хвилин", "секунд", "годин", "монет", "зірк", "сотн", "тисяч", "стріл", "навичк", "легенд", "душ", "гривн", "ночі", "доб", "сестр", "річ", "свічк", "квітк"]
+
+
+static func plural(n: int, one: String, few: String, many: String) -> String:
+	var m10 := n % 10
+	var m100 := n % 100
+	if m10 == 1 and m100 != 11:
+		return one
+	if m10 >= 2 and m10 <= 4 and (m100 < 12 or m100 > 14):
+		return few
+	return many
+
+
+static func _triple(n: int, fem: bool) -> Array:
+	var out: Array = []
+	if n >= 100:
+		out.append(_HUNDREDS[n / 100])
+	var r := n % 100
+	if r >= 10 and r < 20:
+		out.append(_TEENS[r - 10])
+	else:
+		if r >= 20:
+			out.append(_TENS[r / 10])
+		if r % 10 > 0:
+			out.append((_ONES_F if fem else _ONES_M)[r % 10])
+	return out
+
+
+## Ціле число словами (до мільярдів). fem — жіночий рід для «1» і «2» (одна, дві).
+static func num_words(n: int, fem: bool = false) -> String:
+	if n == 0:
+		return "нуль"
+	var neg := n < 0
+	n = absi(n)
+	var parts: Array = []
+	var groups := [[1000000000, "мільярд", "мільярди", "мільярдів", false], [1000000, "мільйон", "мільйони", "мільйонів", false], [1000, "тисяча", "тисячі", "тисяч", true]]
+	for g in groups:
+		var k := n / int(g[0])
+		if k > 0:
+			parts.append_array(_triple(k, bool(g[4])))
+			parts.append(plural(k, g[1], g[2], g[3]))
+			n = n % int(g[0])
+	if n > 0:
+		parts.append_array(_triple(n, fem))
+	return ("мінус " if neg else "") + " ".join(PackedStringArray(parts))
+
+
+static func _is_fem(next_word: String) -> bool:
+	var w := next_word.to_lower()
+	for f in _FEM:
+		if w.begins_with(f):
+			return true
+	return false
+
+
+## Родовий відмінок (для «три з п'яти»): до 999, далі — називний.
+static func num_gen(n: int) -> String:
+	if n <= 0 or n >= 1000:
+		return num_words(n)
+	var G1 := ["", "одного", "двох", "трьох", "чотирьох", "п'яти", "шести", "семи", "восьми", "дев'яти"]
+	var GT := ["десяти", "одинадцяти", "дванадцяти", "тринадцяти", "чотирнадцяти", "п'ятнадцяти", "шістнадцяти", "сімнадцяти", "вісімнадцяти", "дев'ятнадцяти"]
+	var G10 := ["", "", "двадцяти", "тридцяти", "сорока", "п'ятдесяти", "шістдесяти", "сімдесяти", "вісімдесяти", "дев'яноста"]
+	var G100 := ["", "ста", "двохсот", "трьохсот", "чотирьохсот", "п'ятисот", "шестисот", "семисот", "восьмисот", "дев'ятисот"]
+	var out: Array = []
+	if n >= 100:
+		out.append(G100[n / 100])
+	var r := n % 100
+	if r >= 10 and r < 20:
+		out.append(GT[r - 10])
+	else:
+		if r >= 20:
+			out.append(G10[r / 10])
+		if r % 10 > 0:
+			out.append(G1[r % 10])
+	return " ".join(PackedStringArray(out))
+
+
+const _EMOJI := {"💰": " золота", "❤": " здоров'я", "✦": " мани", "⚡": " стаміни", "🧪": " зілля", "⭐": " зірок", "❤️": " здоров'я"}
+
+
+## Перетворити текст на те, що модель може вимовити.
+static func speakable(t: String) -> String:
+	t = t.replace("×", " ").replace("x", "x").replace("…", "...").replace("—", " — ").replace("–", " — ")
+	for e in _EMOJI:
+		t = t.replace(" " + e, _EMOJI[e]).replace(e, _EMOJI[e])
+	t = t.replace("&", " і ").replace("=", " дорівнює ").replace("№", " номер ")
+	# числа з відсотками: 25% → двадцять п'ять відсотків
+	var rp := RegEx.create_from_string("([+\\-−]?)(\\d+)(?:[.,](\\d+))?\\s*%")
+	for m in rp.search_all(t):
+		var n := int(m.get_string(2))
+		var w := ("плюс " if m.get_string(1) == "+" else ("мінус " if m.get_string(1) != "" else "")) + num_words(n)
+		if m.get_string(3) != "":
+			w += " кома " + num_words(int(m.get_string(3)))
+			t = t.replace(m.get_string(0), w + " відсотка")
+		else:
+			t = t.replace(m.get_string(0), w + " " + plural(n, "відсоток", "відсотки", "відсотків"))
+	# дроби на кшталт 3/5 → «три з п'яти» (просто «три з п'ять» звучить дивно — кажемо «три із п'яти» лише словами чисел)
+	var rf := RegEx.create_from_string("(\\d+)\\s*/\\s*(\\d+)")
+	for m in rf.search_all(t):
+		t = t.replace(m.get_string(0), "%s з %s" % [num_words(int(m.get_string(1))), num_gen(int(m.get_string(2)))])
+	# десяткові: 1.5 → одна кома п'ять
+	var rd := RegEx.create_from_string("(\\d+)[.,](\\d+)")
+	for m in rd.search_all(t):
+		t = t.replace(m.get_string(0), "%s кома %s" % [num_words(int(m.get_string(1)), true), num_words(int(m.get_string(2)))])
+	# знаки перед числами
+	var rs := RegEx.create_from_string("(^|\\s)\\+(\\d)")
+	t = rs.sub(t, "$1плюс $2", true)
+	var rm := RegEx.create_from_string("(^|\\s)[\\-−](\\d)")
+	t = rm.sub(t, "$1мінус $2", true)
+	# решта цілих, з урахуванням роду наступного слова
+	var rn := RegEx.create_from_string("(\\d[\\d ]{0,12}\\d|\\d)(\\s*)([\\p{L}']*)")
+	var out := ""
+	var pos := 0
+	for m in rn.search_all(t):
+		out += t.substr(pos, m.get_start() - pos)
+		var digits := m.get_string(1).replace(" ", "")
+		var n := int(digits) if digits.length() <= 12 else 0
+		var nxt := m.get_string(3)
+		out += num_words(n, _is_fem(nxt)) + (" " if nxt != "" else m.get_string(2)) + nxt
+		pos = m.get_end()
+	out += t.substr(pos)
+	t = out
+	# латиниця: відомі слова, решта — по літерах (ранг S → «ес»)
+	var rl := RegEx.create_from_string("[A-Za-z]+")
+	out = ""
+	pos = 0
+	for m in rl.search_all(t):
+		out += t.substr(pos, m.get_start() - pos)
+		var w := m.get_string().to_lower()
+		if _WORDS.has(w):
+			out += _WORDS[w]
+		else:
+			var letters: Array = []
+			for ch in w:
+				letters.append(_LATIN.get(ch, ""))
+			out += "-".join(PackedStringArray(letters)) if w.length() <= 4 else "".join(PackedStringArray(letters))
+		pos = m.get_end()
+	out += t.substr(pos)
+	t = out.replace("+", " плюс ").replace("%", " відсотків ").replace("/", " або ").replace("$", " доларів ")
+	var sp := RegEx.create_from_string("\\s{2,}")
+	return sp.sub(t, " ", true).strip_edges()

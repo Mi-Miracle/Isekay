@@ -66,6 +66,8 @@ var _stat: Label
 var _msg: Label
 var _boss_bar: ProgressBar
 var _boss_name: Label
+var _skill_bar: HBoxContainer
+var _skill_boxes: Array = []
 var _cd_label: Label
 var _pause_box: Control
 
@@ -1225,21 +1227,62 @@ func _build_ui() -> void:
 	v.add_child(_xp_bar)
 	_stat = Game.make_label("", 13, Color.WHITE, 3)
 	v.add_child(_stat)
-	_cd_label = Game.make_label("", 14, Color(1, 1, 1, 0.85), 3)
+	_cd_label = Game.make_label("", 15, Color(1, 1, 1, 0.85), 3)
 	_cd_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_cd_label.position = Vector2(-700, -62)
-	_cd_label.size = Vector2(1400, 24)
+	_cd_label.position = Vector2(-300, -118)
+	_cd_label.size = Vector2(600, 24)
 	_cd_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(_cd_label)
+	# панель навичок: Shift (ривок) + 5 клавіш; рамка світиться, коли навичка готова
+	_skill_bar = HBoxContainer.new()
+	_skill_bar.add_theme_constant_override("separation", 8)
+	_skill_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	var n := Classes.SLOTS + 1
+	_skill_bar.size = Vector2(n * 124 + (n - 1) * 8, 78)
+	_skill_bar.position = Vector2(-_skill_bar.size.x / 2.0, -90)
+	_skill_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_skill_bar)
+	for k in n:
+		var box := PanelContainer.new()
+		box.custom_minimum_size = Vector2(124, 74)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.08, 0.05, 0.13, 0.85)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(10)
+		sb.content_margin_left = 6
+		sb.content_margin_right = 6
+		sb.content_margin_top = 4
+		sb.content_margin_bottom = 4
+		box.add_theme_stylebox_override("panel", sb)
+		var bv := VBoxContainer.new()
+		bv.add_theme_constant_override("separation", 1)
+		box.add_child(bv)
+		var kl := Game.make_label("", 17, Game.C_GOLD, 3)
+		var nl := Game.make_label("", 12, Color.WHITE, 2)
+		nl.clip_text = true
+		nl.custom_minimum_size.x = 110
+		var stl := Game.make_label("", 12, Color(1, 1, 1, 0.7), 2)
+		var cdb := ProgressBar.new()
+		cdb.show_percentage = false
+		cdb.custom_minimum_size = Vector2(110, 4)
+		cdb.max_value = 1.0
+		cdb.step = 0.01
+		for c in [kl, nl, stl]:
+			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			bv.add_child(c)
+		bv.add_child(cdb)
+		_skill_bar.add_child(box)
+		_skill_boxes.append({"sb": sb, "key": kl, "name": nl, "st": stl, "cd": cdb})
 	_boss_name = Game.make_label("", 24, Color("#ffb0c0"), 6)
 	_boss_name.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_boss_name.position = Vector2(-400, -132)
+	_boss_name.position = Vector2(-400, -192)
 	_boss_name.size = Vector2(800, 30)
 	_boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(_boss_name)
 	_boss_bar = _bar(Color("#ff3d6a"), 600)
 	_boss_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_boss_bar.position = Vector2(-300, -96)
+	_boss_bar.position = Vector2(-300, -156)
 	_boss_bar.size = Vector2(600, 18)
 	root.add_child(_boss_bar)
 	_msg = Game.make_label("", 26, Color.WHITE, 8)
@@ -1249,10 +1292,6 @@ func _build_ui() -> void:
 	_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(_msg)
-	var hints := Game.make_label("WASD — рух · ЛКМ/Пробіл — удар · Shift — ривок · Q/F/V/G/ПКМ — навички · R — зілля · 2 — ефір · E — дія · Esc — пауза", 15, Color(1, 1, 1, 0.75), 4)
-	hints.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	hints.position = Vector2(18, -34)
-	root.add_child(hints)
 	var cc := CenterContainer.new()
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(cc)
@@ -1292,28 +1331,46 @@ func _update_ui() -> void:
 	_xp_bar.value = int(p.xp)
 	_stat.text = "Рів. %d · ❤ %d/%d · ✦ %d · 🧪 %d · 💧 %d" % [int(p.lvl), int(p.hp), int(Player.max_hp(p)), int(p.mp), int(p.potions), int(p.ethers)]
 	var alive := enemies.filter(func(e): return float(e.hp) > 0).size()
-	var parts: Array = ["Ворогів: %d" % alive, "Ривок %s" % ("✔" if dash_cd <= 0 else "%.1f" % dash_cd)]
+	_cd_label.text = "Ворогів: %d · 🧪 R · 💧 2 · E — дія" % alive
 	var sl: Array = Classes.slots(p)
-	for k in Classes.SLOTS:
-		var i := -1
-		for j in C.skills.size():
-			if C.skills[j].id == str(sl[k]):
-				i = j
-		if i < 0:
-			parts.append("%s —" % Classes.KEYS[k])
-			continue
-		var S: Dictionary = C.skills[i]
-		var st: String
-		if int(p.lvl) < int(S.lvl):
-			st = "🔒%d" % int(S.lvl)
-		elif float(skill_cd[i]) > 0:
-			st = "%.1f" % float(skill_cd[i])
-		elif float(p.mp) < float(S.mp):
-			st = "✦"
+	var cdr := 1.0 - Origin.mul(p, "cdr")
+	for k in _skill_boxes.size():
+		var B: Dictionary = _skill_boxes[k]
+		var ready := false
+		var frac := 0.0
+		if k == 0:
+			B.key.text = "Shift"
+			B.name.text = "Ривок"
+			ready = dash_cd <= 0
+			B.st.text = "готово" if ready else "%.1f с" % dash_cd
+			frac = clampf(dash_cd / 0.75, 0.0, 1.0)
 		else:
-			st = "✔"
-		parts.append("%s %s %s" % [Classes.KEYS[k], S.name, st])
-	_cd_label.text = " · ".join(PackedStringArray(parts))
+			var slot := k - 1
+			B.key.text = Classes.KEYS[slot]
+			var i := -1
+			for j in C.skills.size():
+				if C.skills[j].id == str(sl[slot]):
+					i = j
+			if i < 0:
+				B.name.text = "—"
+				B.st.text = "порожньо"
+			else:
+				var S: Dictionary = C.skills[i]
+				B.name.text = str(S.name)
+				if int(p.lvl) < int(S.lvl):
+					B.st.text = "🔒 з %d рів." % int(S.lvl)
+				elif float(skill_cd[i]) > 0:
+					B.st.text = "%.1f с" % float(skill_cd[i])
+					frac = clampf(float(skill_cd[i]) / maxf(0.1, float(S.cd) * cdr), 0.0, 1.0)
+				elif float(p.mp) < float(S.mp):
+					B.st.text = "мало ✦ (%d)" % int(S.mp)
+				else:
+					B.st.text = "✦ %d" % int(S.mp)
+					ready = true
+		B.cd.value = frac
+		B.cd.visible = frac > 0.0
+		B.sb.border_color = Color("#ffe27a") if ready else Color(1, 1, 1, 0.18)
+		B.key.modulate.a = 1.0 if ready else 0.55
 	var show_boss: bool = boss_ref != null and float(boss_ref.hp) > 0 and boss_ref.aggro
 	_boss_bar.visible = show_boss
 	_boss_name.visible = show_boss

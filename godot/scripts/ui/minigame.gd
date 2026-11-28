@@ -180,5 +180,5 @@ func _draw() -> void:
 			if active:
 				draw_arc(c, 40, -PI / 2, -PI / 2 + TAU * clampf(_left / _win, 0, 1), 32, Game.C_GOLD, 4.0)
 			draw_string(nf, c + Vector2(-20, 14), ARROW_TXT[_seq[i]], HORIZONTAL_ALIGNMENT_CENTER, 40, 38, Color.WHITE if i >= _i else Color(1, 1, 1, 0.5))
-		draw_string(nf, Vector2(0, 270), "Тисни стрілки (або WASD) вчасно! Вірно: %d" % _good, HORIZONTAL_ALIGNMENT_CENTER, w, 20, Color.WHITE)
+		draw_string(nf, Vector2(0, 270), "Тисни стрілки (або WASD) вчасно! Влучно: %d" % _good, HORIZONTAL_ALIGNMENT_CENTER, w, 20, Color.WHITE)
 		draw_string(nf, Vector2(0, 304), "Esc — кинути готувати", HORIZONTAL_ALIGNMENT_CENTER, w, 16, Color(1, 1, 1, 0.55))

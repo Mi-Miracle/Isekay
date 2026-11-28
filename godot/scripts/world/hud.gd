@@ -26,6 +26,12 @@ var _overlay: Control
 var map_mat: ShaderMaterial
 var _hints: Label
 var _stam: ProgressBar
+var _speech: PanelContainer
+var _sp_icon: Label
+var _sp_name: Label
+var _sp_text: Label
+var _sp_q: Array = []
+var _sp_t := 0.0
 var _stam_fill: StyleBoxFlat
 var _inv_slot := ""      # вибраний слот у вікні спорядження (фільтр сумки)
 var _inv_sel := -1       # вибрана річ у сумці
@@ -228,6 +234,40 @@ func _build_hud() -> void:
 	_banner.add_child(_banner_title)
 	_banner.add_child(_banner_sub)
 
+	# бульбашка реплік супутників і Люмі (не блокує гру)
+	_speech = PanelContainer.new()
+	_speech.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(0.09, 0.05, 0.14, 0.9)
+	ssb.border_color = Color("#ffd6ec")
+	ssb.set_border_width_all(2)
+	ssb.set_corner_radius_all(16)
+	ssb.content_margin_left = 16
+	ssb.content_margin_right = 18
+	ssb.content_margin_top = 10
+	ssb.content_margin_bottom = 12
+	_speech.add_theme_stylebox_override("panel", ssb)
+	_root.add_child(_speech)
+	_place(_speech, 0.5, 1.0, Vector2(-430, -350), Vector2(860, 90))
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", 14)
+	_speech.add_child(sh)
+	_sp_icon = Game.make_label("", 44, Color.WHITE, 2)
+	_sp_icon.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sh.add_child(_sp_icon)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 2)
+	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sh.add_child(sv)
+	_sp_name = Game.make_label("", 17, Game.C_GOLD, 3)
+	_sp_text = Game.make_label("", 19, Color.WHITE, 3)
+	_sp_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sp_text.custom_minimum_size.x = 740
+	sv.add_child(_sp_name)
+	sv.add_child(_sp_text)
+	_speech.visible = false
+	_speech.modulate.a = 0.0
+
 	_toasts = VBoxContainer.new()
 	_toasts.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_toasts.position = Vector2(16, 200)
@@ -305,6 +345,7 @@ func banner(title: String, sub: String) -> void:
 	tw.tween_property(_banner, "modulate:a", 1.0, 0.6)
 	tw.tween_interval(2.8)
 	tw.tween_property(_banner, "modulate:a", 0.0, 1.0)
+	_banner.visible = true
 
 
 func toast(text: String, col: Color = Color.WHITE, duration: float = 3.5) -> void:
@@ -323,7 +364,44 @@ func toast(text: String, col: Color = Color.WHITE, duration: float = 3.5) -> voi
 	tw.tween_callback(p.queue_free)
 
 
+## Репліка (або діалог) у бульбашці внизу: [{who, icon, gender, text}]. Кожна ще й озвучується.
+func speech(lines: Array) -> void:
+	_sp_q.append_array(lines)
+	if _sp_t <= 0.0:
+		_next_speech()
+
+
+func _next_speech() -> void:
+	if _sp_q.is_empty():
+		_sp_t = 0.0
+		var tw := create_tween()
+		tw.tween_property(_speech, "modulate:a", 0.0, 0.4)
+		tw.tween_callback(func(): _speech.visible = _sp_t > 0.0)
+		return
+	var L: Dictionary = _sp_q.pop_front()
+	var lumi := str(L.who) in ["Люмі", "Богиня Люмі"]
+	_sp_icon.text = str(L.get("icon", "💬"))
+	_sp_name.text = str(L.who)
+	_sp_name.add_theme_color_override("font_color", Color("#ffb3dd") if lumi else Game.C_GOLD)
+	(_speech.get_theme_stylebox("panel") as StyleBoxFlat).border_color = Color("#ff9ad5") if lumi else Color("#ffe6a8")
+	_sp_text.text = str(L.text)
+	_speech.visible = true
+	create_tween().tween_property(_speech, "modulate:a", 1.0, 0.25)
+	_sp_t = clampf(str(L.text).length() / 13.0, 3.5, 9.0)
+	Voice.say(str(L.who), str(L.text), str(L.get("gender", "")))
+
+
 func _process(_d: float) -> void:
+	if _sp_t > 0.0 and not is_modal():
+		_sp_t -= _d
+		if _sp_t <= 0.0:
+			_next_speech()
+	# банер і бульбашка не просвічують поверх відкритих вікон
+	_banner.visible = not is_modal()
+	if is_modal():
+		_speech.visible = false
+	elif _sp_t > 0.0 and not _speech.visible:
+		_speech.visible = true
 	_fps.visible = bool(Game.settings.show_fps)
 	if _fps.visible:
 		_fps.text = "FPS %d" % Engine.get_frames_per_second()
@@ -410,6 +488,10 @@ func _button(parent: Control, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.pressed.connect(cb)
+	# «Закрити/Вийти/Назад» у колонці — акуратна кнопка по центру, а не смуга на все вікно
+	if parent is VBoxContainer and text in ["Закрити", "Вийти", "Назад", "Готово", "Продовжити"]:
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		b.custom_minimum_size = Vector2(280, 0)
 	parent.add_child(b)
 	return b
 

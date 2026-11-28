@@ -51,6 +51,12 @@ var _mood_t := 0.0
 var _mood_pending := ""
 var _mood_n := 0
 var _tired_said := false
+var _ch_lvl := -1
+var _ch_low := false
+var _ch_rich := false
+var _ch_night := false
+var _ch_storm := false
+var _ch_realm := false
 
 
 func _ready() -> void:
@@ -453,6 +459,7 @@ func _process(delta: float) -> void:
 	hud.set_clock(Game.time_text(Game.state.minutes))
 	hud.set_player(Player.short(Player.ensure(Game.state)) + ((" · " + str(Travel.mount().icon)) if Travel.riding() else ""))
 	_update_near()
+	_chat_tick(delta)
 	_track_t -= delta
 	if _track_t <= 0.0:
 		_track_t = 0.5
@@ -465,6 +472,57 @@ func _process(delta: float) -> void:
 	if _autosave_t > 180.0 and Game.settings.auto_save:
 		_autosave_t = 0.0
 		save()
+
+
+## Балачки: супутники говорять у дорозі, Люмі коментує події. Не в автотесті й не під час вікон.
+func _chat_tick(delta: float) -> void:
+	if hud.is_modal() or town != null or dungeon != null or Game.selftest or not Chatter.enabled():
+		return
+	var p := Player.ensure(Game.state)
+	var s := Chatter.st()
+	var ev := ""
+	var lvl := int(p.lvl)
+	if _ch_lvl >= 0 and lvl > _ch_lvl:
+		ev = "levelup"
+	_ch_lvl = lvl
+	var low := float(p.hp) < Player.max_hp(p) * 0.25
+	if low and not _ch_low:
+		ev = "lowhp"
+	_ch_low = low
+	var rich := int(p.gold) >= 3000
+	if rich and not _ch_rich and ev == "":
+		ev = "rich"
+	_ch_rich = rich
+	var hr := Game.hour_of(float(Game.state.minutes))
+	var night := hr >= 22.0 or hr < 4.0
+	if night and not _ch_night and ev == "":
+		ev = "night"
+	_ch_night = night
+	var storm := Weather.kind() == "storm"
+	if storm and not _ch_storm and ev == "":
+		ev = "storm"
+	_ch_storm = storm
+	if _ch_realm and ev == "":
+		ev = "realm"
+	_ch_realm = false
+	if ev != "":
+		var t := Chatter.lumi(ev)
+		if t != "":
+			hud.speech([{"who": "Люмі", "icon": "🌸", "gender": "f", "text": t}])
+			return
+	if not hero.moving:
+		return
+	s.cd = float(s.cd) - delta
+	s.lumi_cd = float(s.get("lumi_cd", 120.0)) - delta
+	if float(s.cd) <= 0.0:
+		s.cd = randf_range(70.0, 140.0)
+		var lines := Chatter.next_lines(p, {"night": night, "weather": Weather.kind(), "mood": Audio.track})
+		if not lines.is_empty():
+			hud.speech(lines)
+			return
+	if float(s.lumi_cd) <= 0.0:
+		s.lumi_cd = randf_range(160.0, 300.0)
+		hud.speech([{"who": "Люмі", "icon": "🌸", "gender": "f", "text": Chatter.LUMI.walk.pick_random()}])
 
 
 ## Минув день (або кілька) — світ живе далі.
@@ -1098,6 +1156,7 @@ func _update_location(force: bool) -> void:
 		var R: Dictionary = wd.realms[rid]
 		var ruler: String = R.ruler_title
 		hud.banner(R.full_name, "%s · %s · «%s»" % [ruler, R.race, R.motto])
+		_ch_realm = true
 	elif not force and lid != _last_landmark and lid >= 0:
 		hud.banner(lm.name, lm.desc)
 	_last_barony = bid
@@ -1510,6 +1569,19 @@ func _selftest() -> void:
 	await tree.create_timer(0.6).timeout
 	Selftest.shot(self, "21d_mentor")
 	hud.close_overlay()
+	# v0.26: числа в озвучці, балачки супутників і Люмі
+	var spk := Voice.speakable("Ранг S: 21 хвилина, +60% і 3/5")
+	var lt := Chatter.lumi("levelup")
+	var had: Array = Bonds.st().party.duplicate()
+	Bonds.st().party = ["ariel", "miu"]
+	var cl := Chatter.next_lines(pl2, {"night": true, "weather": "rain", "mood": "forest"})
+	Bonds.st().party = had
+	Selftest.step("v26_chatter", spk == "Ранг ес: двадцять одна хвилина, плюс шістдесят відсотків і три з п'яти" and lt != "" and not cl.is_empty(), "«%s» · Люмі: %s · %s" % [spk, lt, cl])
+	hud.speech([{"who": "Люмі", "icon": "🌸", "gender": "f", "text": lt}] + cl)
+	await tree.create_timer(0.6).timeout
+	Selftest.shot(self, "21e_speech")
+	hud._sp_q.clear()
+	hud._sp_t = 0.01
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []

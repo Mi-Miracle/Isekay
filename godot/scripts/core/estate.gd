@@ -52,7 +52,7 @@ const LAND_TIERS := [
 
 const LAND_BUILD := {
 	"farm": {"name": "Ферма", "icon": "🌾", "gold": 150, "wood": 0, "stone": 0, "desc": "+35 їжі щодня"},
-	"sawmill": {"name": "Лісопилка", "icon": "🪵", "gold": 200, "wood": 0, "stone": 0, "desc": "+4 дерева щодня"},
+	"sawmill": {"name": "Лісопильня", "icon": "🪵", "gold": 200, "wood": 0, "stone": 0, "desc": "+4 дерева щодня"},
 	"quarry": {"name": "Каменоломня", "icon": "🪨", "gold": 250, "wood": 10, "stone": 0, "desc": "+3 каменю щодня"},
 	"tavern": {"name": "Корчма", "icon": "🍺", "gold": 300, "wood": 20, "stone": 5, "desc": "+6 золота щодня, поселенці приходять охочіше"},
 	"market": {"name": "Торжок", "icon": "💰", "gold": 400, "wood": 25, "stone": 15, "desc": "+10 золота щодня"},
