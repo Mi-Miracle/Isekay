@@ -101,6 +101,9 @@ func _on_generated(data: WorldData) -> void:
 	if Game.state.get("intro_done", false) == false:
 		Game.state.intro_done = true
 		hud.banner("Ласкаво просимо до Дивосвіту", "%s, вантажівка-кун зробила свою справу. Люмі передає привіт і нагадує: M — мапа, Esc — меню." % Game.state.hero_name)
+	if Game.state.get("rebirth_hello", false):
+		Game.state.erase("rebirth_hello")
+		hud.speech([{"who": "Люмі", "icon": "🌸", "gender": "f", "text": "%s (Нова гра+ %d)" % [Chatter.LUMI.rebirth.pick_random(), Fun.ng()]}])
 	if Game.selftest:
 		_selftest()
 
@@ -504,6 +507,8 @@ func _chat_tick(delta: float) -> void:
 	_ch_storm = storm
 	if _ch_realm and ev == "":
 		ev = "realm"
+	if ev == "" and not Fun.festival().is_empty():
+		ev = "festival"
 	_ch_realm = false
 	if ev != "":
 		var t := Chatter.lumi(ev)
@@ -952,7 +957,7 @@ func _on_viewer(user: String, kind: String, _args: Array) -> void:
 	var col := Color("#c9a7ff")
 	match kind:
 		"help":
-			hud.toast("📡 Команди чату: !лікуй · !подарунок · !герой · !жарт%s · у подіях голос !1 !2 !3" % (" · !орда" if Game.settings.get("twitch_chaos", true) else ""), col, 7.0)
+			hud.toast("📡 Команди чату: !лікуй · !подарунок · !герой · !жарт · !люмі <питання> · !загін%s · у подіях голос !1 !2 !3" % (" · !орда" if Game.settings.get("twitch_chaos", true) else ""), col, 8.0)
 		"heal":
 			var h := Player.max_hp(p) * 0.2
 			p.hp = minf(Player.max_hp(p), float(p.hp) + h)
@@ -984,6 +989,16 @@ func _on_viewer(user: String, kind: String, _args: Array) -> void:
 			Audio.sfx("magic")
 		"joke":
 			hud.toast("😄 %s: %s" % [user, Twitch.JOKES[randi() % Twitch.JOKES.size()]], Color("#ffd6ec"), 7.0)
+		"lumi":
+			var q := " ".join(PackedStringArray(_args)).strip_edges()
+			var ans := Fun.lumi_answer(q)
+			hud.speech([{"who": "Люмі", "icon": "🌸", "gender": "f", "text": ("@%s питає: «%s» — %s" % [user, q, ans]) if q != "" else ("@%s, кличеш мене? %s" % [user, ans])}])
+		"party":
+			hud.toast(Fun.viewer_join(user), Color("#ffe27a"), 6.0)
+			Audio.sfx("quest")
+			var vl := Fun.viewer()
+			if not vl.is_empty() and str(vl.name) == user:
+				hud.speech([{"who": user, "icon": Fun.VIEWER_ROLES[vl.role].icon, "gender": "m", "text": Fun.VIEWER_LINES.pick_random()}])
 		"horde":
 			pol.P.next_horde = int(pol.P.day)
 			hud.toast("😈 %s накликав(ла) орду! Вона вирине найближчими днями. Люмі ховається під стіл." % user, Color("#ff9a9a"), 6.0)
@@ -1272,6 +1287,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					Audio.sfx("horse")
 			KEY_J:
 				hud.open_chronicle()
+			KEY_O:
+				hud.open_bestiary()
 			KEY_I:
 				hud.open_inventory()
 			KEY_B:
@@ -1582,6 +1599,33 @@ func _selftest() -> void:
 	Selftest.shot(self, "21e_speech")
 	hud._sp_q.clear()
 	hud._sp_t = 0.01
+	# v0.27: бестіарій, фестивалі, Люмі для чату, глядач-супутник, стосунки, слиз Бульк, НГ+
+	var bmsg := Bestiary.kill(pl2, "slime")
+	for i in 30:
+		Bestiary.kill(pl2, "bat")
+	var fest := Fun.festival(float((3 * 30 + 6) * 1440 + 600))
+	var fres := Fun.fest_reward(fest, 0.9)
+	var la := Fun.lumi_answer("люмі, чи переможу я дракона?")
+	var vj := Fun.viewer_join("TestViewer")
+	var vally := Fun.viewer_ally(100.0)
+	Game.state.viewer_ally = {}
+	var had2: Array = Bonds.st().party.duplicate()
+	Bonds.st().party = ["ariel", "bulk"]
+	Fun.add_pair("ariel", "bulk", 35.0)
+	var syn := Fun.synergy()
+	var bulk := Bonds.L("bulk")
+	Bonds.st().party = had2
+	var backup: Dictionary = Game.state
+	Fun.rebirth()
+	var ng_ok: bool = Fun.ng() == 1 and int(Game.state.player.lvl) == 1 and Game.state.player.get("bestiary", {}).has("bat")
+	Game.state = backup
+	Game.world = wd
+	Selftest.step("v27_fun", bmsg != "" and Bestiary.count(pl2, "bat") >= 30 and Bestiary.dmg_mul(pl2, "bat") > 1.0 and str(fest.get("id", "")) == "kupala" and fres.size() >= 2 and la != "" and not vally.is_empty() and syn > 0.0 and str(bulk.get("name", "")) == "Бульк" and ng_ok,
+		"бестіарій: %s · свято: %s %s · Люмі: %s · %s · злагода +%d%% · НГ+: %s" % [bmsg, fest.get("name", ""), fres, la, vj, int(syn * 100), ng_ok])
+	hud.open_bestiary()
+	await tree.create_timer(0.6).timeout
+	Selftest.shot(self, "21f_bestiary")
+	hud.close_overlay()
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []

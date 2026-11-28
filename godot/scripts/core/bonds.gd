@@ -35,7 +35,12 @@ static func st() -> Dictionary:
 
 
 static func L(id: String) -> Dictionary:
-	return LegendsData.ALL.get(id, {})
+	return LegendsData.ALL.get(id, LegendsExtra.ALL.get(id, {}))
+
+
+## Усі легенди: перенесені зі старої гри + нові (LegendsExtra).
+static func all_ids() -> Array:
+	return LegendsData.ALL.keys() + LegendsExtra.ALL.keys()
 
 
 static func today() -> int:
@@ -77,8 +82,8 @@ static func candidates(when: String, stype: String = "") -> Array:
 	var out: Array = []
 	if today() < int(s.cool):
 		return out
-	for id in LegendsData.ALL:
-		var X: Dictionary = LegendsData.ALL[id]
+	for id in all_ids():
+		var X: Dictionary = L(id)
 		if s.legends.has(id):
 			continue
 		if X.get("only", "") != "" and X.only != str(s.gender):
@@ -249,6 +254,7 @@ static func chapter_fight(id: String) -> Dictionary:
 static func on_win(n: float = 2.0) -> void:
 	for id in party():
 		add_bond(id, n)
+	Fun.on_win()
 
 
 ## Дані для союзника в підземеллі (сила — від героя, розділи посилюють).

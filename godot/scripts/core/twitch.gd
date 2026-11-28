@@ -173,6 +173,10 @@ func handle_chat(user: String, text: String) -> void:
 			kind = "joke"
 		"орда", "horde":
 			kind = "horde"
+		"люмі", "lumi", "богиня":
+			kind = "lumi"
+		"загін", "супутник", "join", "party":
+			kind = "party"
 		_:
 			return
 	if kind == "horde" and not bool(Game.settings.get("twitch_chaos", true)):
@@ -182,7 +186,7 @@ func handle_chat(user: String, text: String) -> void:
 	if now - float(_cool.get(user.to_lower(), -9999.0)) < cd:
 		return
 	# спільні обмеження, щоб чат не завалив гру
-	var gcd := {"heal": 20.0, "gift": 20.0, "horde": 600.0, "hero": 5.0, "joke": 8.0, "help": 30.0}
+	var gcd := {"heal": 20.0, "gift": 20.0, "horde": 600.0, "hero": 5.0, "joke": 8.0, "help": 30.0, "lumi": 15.0, "party": 60.0}
 	if now - float(_global_cool.get(kind, -9999.0)) < float(gcd[kind]):
 		return
 	_cool[user.to_lower()] = now

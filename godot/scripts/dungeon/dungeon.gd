@@ -129,6 +129,11 @@ func _ready() -> void:
 		a.merge({"pos": Vector2.ZERO, "cd": 0.0, "sig_cd": 5.0 + ai * 3.0, "heal_cd": 0.0, "i": ai, "flash": 0.0})
 		allies.append(a)
 		ai += 1
+	var va := Fun.viewer_ally(Player.atk(p))
+	if not va.is_empty():
+		va.merge({"pos": Vector2.ZERO, "cd": 0.0, "sig_cd": 7.0, "heal_cd": 0.0, "i": ai, "flash": 0.0})
+		allies.append(va)
+		ai += 1
 	var pa := Pets.ally(p, Player.atk(p))
 	if not pa.is_empty():
 		pa.merge({"pos": Vector2.ZERO, "cd": 0.0, "sig_cd": 6.0, "heal_cd": 0.0, "i": ai, "flash": 0.0})
@@ -648,6 +653,7 @@ func _update_allies(delta: float) -> void:
 # ---------------------------------------------------------------- combat helpers
 
 func _damage_enemy(e: Dictionary, dmg: float, knock: Vector2, crit: bool = false) -> void:
+	dmg *= Bestiary.dmg_mul(p, str(e.kind))
 	e.hp = float(e.hp) - dmg
 	e.flash = 0.12
 	e.aggro = true
@@ -678,6 +684,9 @@ func _kill(e: Dictionary) -> void:
 	stats.xp += xp
 	for q in Guild.event("kill", e.kind):
 		_say("📋 Завдання «%s» виконано! Здай у гільдії." % q.name, 2.5)
+	var bt := Bestiary.kill(p, str(e.kind))
+	if bt != "":
+		_float_text(hero.position + Vector2(0, -96), bt, Color("#ffe27a"))
 	var ups := Player.add_xp(p, xp)
 	if Pets.add_xp(p, 1):
 		var PI_ := Pets.info(Pets.active(p))

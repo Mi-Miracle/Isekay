@@ -380,6 +380,13 @@ func _next_speech() -> void:
 		return
 	var L: Dictionary = _sp_q.pop_front()
 	var lumi := str(L.who) in ["Люмі", "Богиня Люмі"]
+	if L.get("quiet", false):
+		_sp_icon.text = str(L.get("icon", "💬"))
+		_sp_name.text = "Стосунки в загоні"
+		_sp_text.text = str(L.text)
+		_speech.visible = true
+		_sp_t = 2.5
+		return
 	_sp_icon.text = str(L.get("icon", "💬"))
 	_sp_name.text = str(L.who)
 	_sp_name.add_theme_color_override("font_color", Color("#ffb3dd") if lumi else Game.C_GOLD)
@@ -509,6 +516,12 @@ func open_pause() -> void:
 		_show_overlay(sp))
 	_button(v, "Мапа світу", open_world_map)
 	_button(v, "⌨️ Керування", open_controls)
+	_button(v, "📖 Бестіарій (O)", open_bestiary)
+	var pl := Player.ensure(Game.state)
+	var ngb := _button(v, "🔁 Переродження — Нова гра+ %d" % (Fun.ng() + 1), open_rebirth)
+	ngb.disabled = int(pl.lvl) < Fun.NG_MIN_LVL
+	if ngb.disabled:
+		ngb.tooltip_text = "Доступно з %d рівня" % Fun.NG_MIN_LVL
 	_button(v, "Зберегти й вийти в меню", func():
 		world.save()
 		close_overlay()
@@ -520,6 +533,72 @@ func open_pause() -> void:
 	first.grab_focus.call_deferred()
 
 
+## Бестіарій: сторінки монстрів, лічильники, знання й трофеї.
+func open_bestiary() -> void:
+	var p := Player.ensure(Game.state)
+	var pv := _vbox_panel("📖 Бестіарій Дивосвіту", 1100)
+	var v: VBoxContainer = pv[1]
+	var open_n := Bestiary.book(p).size()
+	_info(v, "Сторінок: %d/%d · трофеїв: %d (+%d%% атаки) · %d вбивств — знання (+3%% шкоди), %d — трофей" % [open_n, Bestiary.PAGES.size(), Bestiary.trophies(p), Bestiary.trophies(p), Bestiary.KNOW, Bestiary.TROPHY], 17, Game.C_GOLD)
+	var lst := _scroll_list(v, 560)
+	for k in Bestiary.PAGES:
+		var Pg: Dictionary = Bestiary.PAGES[k]
+		var n := Bestiary.count(p, k)
+		var nm: String = DungeonGen.MONSTERS[k].name
+		if n == 0:
+			continue
+		var tag := "🏆 %s" % Pg.trophy if n >= Bestiary.TROPHY else ("🧠 знання" if n >= Bestiary.KNOW else "до знань: %d" % (Bestiary.KNOW - n))
+		_info(lst, "%s %s — вбито %d · %s" % [Pg.icon, nm, n, tag], 18, Game.C_GOLD if n >= Bestiary.TROPHY else Color.WHITE)
+		_info(lst, "%s\n🌸 Люмі: «%s»" % [Pg.desc, Pg.lumi], 15, Color("#ffd6ec"))
+	if open_n < Bestiary.PAGES.size():
+		_info(lst, "❔ Ще %d сторінок порожні. Люмі: «Там буде щось страшне. Або миле. Або обидва.»" % (Bestiary.PAGES.size() - open_n), 16, Color(1, 1, 1, 0.45))
+	var c := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.5)
+	c.grab_focus.call_deferred()
+
+
+## Фестиваль: раз на день — мінігра з призами (і святковий головний убір, якщо постараєшся).
+func open_festival(b: Dictionary) -> void:
+	var F := Fun.festival()
+	if F.is_empty():
+		open_tavern(b)
+		return
+	var pv := _vbox_panel("%s %s" % [F.icon, F.name], 820)
+	var v: VBoxContainer = pv[1]
+	_info(v, "🌸 Люмі: «%s»" % F.lumi, 17, Color("#ffd6ec"))
+	_info(v, "Мінігра раз на день: золото, зілля, досвід, а за гарний результат — святковий «%s»." % F.prize, 16, Color.WHITE)
+	var played := Fun.fest_played_today()
+	var h := _row(v)
+	_small_btn(h, "🎪 Грати!" if not played else "Сьогодні вже грав(ла) — приходь завтра", func():
+		var sc: float = await play_minigame(str(F.game), {"title": F.name, "icon": F.icon, "hint": F.hint, "n": 7})
+		var res := Fun.fest_reward(F, sc)
+		toast("%s %s: %s" % [F.icon, F.name, " · ".join(PackedStringArray(res))], Game.C_GOLD, 6.0)
+		Audio.sfx("quest")
+		open_festival(b), played)
+	_small_btn(h, "Назад", func(): open_tavern(b))
+	var c := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.45)
+	c.grab_focus.call_deferred()
+
+
+## Нова гра+: підтвердження переродження.
+func open_rebirth() -> void:
+	var n := Fun.ng() + 1
+	var pv := _vbox_panel("🔁 Переродження — Нова гра+ %d" % n, 820)
+	var v: VBoxContainer = pv[1]
+	_info(v, "🌸 Люмі: «Хочеш почати спочатку? Новий світ, нові королівства, рівень один… але я тебе пам'ятатиму. І ти станеш сильнішим.»", 17, Color("#ffd6ec"))
+	_info(v, "Лишиться: ім'я, раса, клас, благословення, легенди й серця, бестіарій, прийоми наставника, святкові призи і ¼ золота.\nЗникне: рівень, спорядження, дім, землі, гільдія, клан — світ буде новим.", 16, Color.WHITE)
+	_info(v, "Бонус НГ+%d: +%d%% досвіду, +%d%% атаки, +%d%% золота назавжди." % [n, n * 10, n * 5, n * 5], 18, Game.C_GOLD)
+	var h := _row(v)
+	_small_btn(h, "🔁 Переродитися!", func():
+		world.save()
+		Fun.rebirth()
+		close_overlay()
+		get_tree().change_scene_to_file("res://scenes/world.tscn"))
+	_small_btn(h, "Ще ні", open_pause)
+	_show_overlay(pv[0], 0.6)
+
+
 func open_controls() -> void:
 	var pv := _vbox_panel("⌨️ Керування", 760)
 	var v: VBoxContainer = pv[1]
@@ -529,7 +608,7 @@ func open_controls() -> void:
 		"E — увійти / дія · I — герой і спорядження · B — книга навичок",
 		"M — мапа світу (ПКМ — мітка) · N — до цілі · V — інша ціль · Tab — держави",
 		"K — королівства · J — хроніка · H — дім · L — землі · U — серця · F — родина · C — клан",
-		"G — рибалка / трави · X — верхи · T — чекати день · F5 — зберегти · F10 — чіти",
+		"G — рибалка / трави · X — верхи · T — чекати день · O — бестіарій · F5 — зберегти · F10 — чіти",
 		"У бою: ЛКМ/Пробіл — удар · Shift — ривок · Q F V G ПКМ — навички",
 	]:
 		_info(v, line, 17, Color.WHITE)
@@ -1579,6 +1658,10 @@ func open_tavern(b: Dictionary) -> void:
 	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
 	_button(h, "🍳 Кухня", func(): open_kitchen(b))
+	var F := Fun.festival()
+	if not F.is_empty():
+		var fb := _button(h, "%s %s!" % [F.icon, F.name], func(): open_festival(b))
+		fb.add_theme_color_override("font_color", Game.C_GOLD)
 	_button(h, "🛏️ Переночувати — 10 💰", func():
 		if int(p.gold) < 10:
 			toast("Грошей нема. Корчмар пропонує стайню. Безкоштовно. З конем.", Color("#ffb3b3"))
@@ -1842,6 +1925,18 @@ func open_hearts() -> void:
 	_info(v, "Загін: %d/%d · 💰 %d · Ти: %s" % [s.party.size(), Bonds.party_cap(), int(p.gold), "героїня" if s.gender == "f" else "герой"], 17, Game.C_GOLD)
 	var top := _row(v)
 	_small_btn(top, "🏡 Родина (F)", open_family)
+	var P: Array = Bonds.party()
+	if P.size() >= 2:
+		var rel: Array = []
+		for i in P.size():
+			for j in range(i + 1, P.size()):
+				var pv2 := Fun.pair(str(P[i]), str(P[j]))
+				rel.append("%s & %s — %s (%d)" % [Bonds.L(str(P[i])).name, Bonds.L(str(P[j])).name, Fun.pair_name(pv2), int(pv2)])
+		var syn := Fun.synergy()
+		_info(v, "💞 Стосунки: %s · злагода: %s%d%% атаки" % [" · ".join(PackedStringArray(rel)), "+" if syn >= 0 else "", int(round(syn * 100))], 15, Color("#ffd6ec"))
+	var vw := Fun.viewer()
+	if not vw.is_empty():
+		_info(v, "📡 Глядач у загоні до завтра: %s %s" % [Fun.VIEWER_ROLES[vw.role].icon, vw.name], 15, Color("#c9a7ff"))
 	var met: Array = s.legends.keys()
 	if met.is_empty():
 		_info(v, "Ти ще ні з ким не познайомився. Легенди трапляються в містах, після перемог і в шахтах — тримай очі відкритими!", 17, Color(1, 1, 1, 0.75))
@@ -2001,7 +2096,9 @@ func open_event(ev: Dictionary) -> void:
 			if w < 0:
 				lbl.text = "📡 Чат мовчить. Обирай сам!"
 			else:
-				lbl.text = "📡 Чат обрав: %d. %s" % [w + 1, ev.opts[w].label]
+				var lv: String = Chatter.LUMI.vote.pick_random()
+				lbl.text = "📡 Чат обрав: %d. %s\n🌸 Люмі: «%s»" % [w + 1, ev.opts[w].label, lv]
+				Voice.say("Люмі", lv, "f")
 				Audio.sfx("quest")
 				get_tree().create_timer(1.2, true).timeout.connect(func(): pick.call(w)))
 		tm.start()
