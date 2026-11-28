@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - 'godot/**'
+      - 'radio/**'
       - '.github/workflows/godot.yml'
   workflow_dispatch:
 
