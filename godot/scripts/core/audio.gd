@@ -212,15 +212,17 @@ func _advance(first := false) -> void:
 	if name == "":
 		return
 	var pool: Array = []
-	if name == "title" and not _menu.is_empty():
-		pool = _menu.map(func(x): return "file:" + x)
-	else:
-		pool = _variants(name)
-		if name in AMBIENT:
-			pool += _custom.map(func(x): return "file:" + x)
+	pool = _variants(name)
+	if name == "title":
+		# меню: базова тема + menu* + усі треки автора/гравця впереміш
+		pool += _menu.map(func(x): return "file:" + x)
+		pool += _custom.map(func(x): return "file:" + x)
+	elif name in AMBIENT:
+		pool += _custom.map(func(x): return "file:" + x)
 	if pool.is_empty():
 		return
-	if pool.size() > 1:
+	var pool_n := pool.size()
+	if pool_n > 1:
 		pool.erase(now_playing)
 	var pick: String = pool[0] if first and not (name in AMBIENT) and name != "title" else pool.pick_random()
 	var st: AudioStream
@@ -232,13 +234,13 @@ func _advance(first := false) -> void:
 			_menu.erase(pick.substr(5))
 			_advance(first)
 			return
-		var single := name == "title" and _menu.size() == 1
+		var single := name == "title" and pool_n == 1
 		if "loop" in st:
 			st.loop = single
 		_next_t = -1.0 if single and "loop" in st else maxf(5.0, st.get_length() - (0.0 if single else FADE))
 	else:
 		st = _load(MUSIC_DIR + pick + ".ogg")
-		var many := _variants(name).size() + (_custom.size() if name in AMBIENT else 0) > 1
+		var many := _variants(name).size() + (_custom.size() if name in AMBIENT else 0) + (_custom.size() + _menu.size() if name == "title" else 0) > 1
 		_next_t = maxf(75.0, st.get_length() * 2.0) if many else -1.0
 	_playing_custom = custom
 	now_playing = pick
