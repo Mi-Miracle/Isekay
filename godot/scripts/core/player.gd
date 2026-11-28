@@ -102,6 +102,20 @@ static func equip(p: Dictionary, bag_i: int) -> void:
 	p.mp = minf(float(p.mp), max_mp(p))
 
 
+## Зняти річ зі слоту в сумку. false — сумка повна.
+static func unequip(p: Dictionary, slot: String) -> bool:
+	var it = p.gear.get(slot)
+	if not (it is Dictionary):
+		return true
+	if p.bag.size() >= BAG_MAX:
+		return false
+	p.bag.append(it)
+	p.gear[slot] = null
+	p.hp = minf(float(p.hp), max_hp(p))
+	p.mp = minf(float(p.mp), max_mp(p))
+	return true
+
+
 static func sell(p: Dictionary, bag_i: int) -> int:
 	var it: Dictionary = p.bag[bag_i]
 	var v := int(int(it.price) * 0.4)

@@ -6,6 +6,10 @@ extends RefCounted
 const RANKS := ["F", "E", "D", "C", "B", "A", "S"]
 const RANK_POINTS := [0, 30, 80, 160, 300, 500, 800]
 const MAX_ACTIVE := 3
+const RANK_TITLES := ["Новачок", "Учень", "Мандрівник", "Ветеран", "Еліта", "Герой", "Легенда"]
+const RANK_COLORS := ["#c8c8c8", "#9fe0a0", "#7fd0ff", "#b39bff", "#ffb36b", "#ff7aa8", "#ffe27a"]
+## Ранг дає бонус до нагород гільдії: +8% за кожен щабель.
+const RANK_REWARD := 0.08
 
 const FLAVOR := {
 	"clear": ["Місцеві скаржаться на виття з «%s». Розберися.", "Купець загубив там гаманець. І трохи хоробрості.", "Бард хоче пісню про зачистку. Дай йому сюжет."],
@@ -34,6 +38,25 @@ static func rank_i(g: Dictionary) -> int:
 
 static func rank_name(g: Dictionary) -> String:
 	return RANKS[rank_i(g)]
+
+
+static func rank_color(i: int) -> Color:
+	return Color(RANK_COLORS[clampi(i, 0, RANK_COLORS.size() - 1)])
+
+
+## Рядок для профілю героя: ранг, звання, очки й до наступного рангу.
+static func rank_line(g: Dictionary) -> String:
+	var i := rank_i(g)
+	var nxt := "максимальний ранг!" if i >= RANKS.size() - 1 else "до %s: %d очок" % [RANKS[i + 1], RANK_POINTS[i + 1] - int(g.points)]
+	return "🎖️ Гільдія: ранг %s — %s · %d очок (%s) · завдань: %d · бонус нагород +%d%%" % [RANKS[i], RANK_TITLES[i], int(g.points), nxt, int(g.done), int(round(i * RANK_REWARD * 100))]
+
+
+static func need_rank(q: Dictionary) -> int:
+	return int(q.get("rank", 0))
+
+
+static func can_take(q: Dictionary) -> bool:
+	return rank_i(state()) >= need_rank(q)
 
 
 ## Дошка оновлюється щотижня. Завдання залежать від рангу, рівня героя й околиць.
@@ -72,6 +95,47 @@ static func board(wd: WorldData, b: Dictionary) -> Array:
 		var t: Dictionary = rng.pick(towns)
 		list.append({"type": "visit", "target": int(t.id), "name": "Розвідка: дійти до %s" % t.name, "need": 1, "have": 0,
 			"desc": String(rng.pick(FLAVOR.visit)) % t.name, "gold": 30 + int(Vector2(t.x, t.y).distance_to(bv)) * 2, "xp": 25 + lvl * 4, "pts": 4, "lvl": lvl, "from": int(b.id)})
+	# завдання для вищих рангів: видно на щабель вище за свій (під замком)
+	var ri := rank_i(g)
+	var top := mini(RANKS.size() - 1, ri + 1)
+	var mul := func(r: int) -> float: return 1.0 + 0.35 * r
+	if top >= 1:
+		var kind1: String = rng.pick(kinds)
+		var M1: Dictionary = DungeonGen.MONSTERS[kind1]
+		var n1 := rng.rangei(6, 9)
+		list.append({"type": "hunt", "target": kind1, "name": "[E] Супровід травниці: %s ×%d" % [M1.name, n1], "need": n1, "have": 0, "rank": 1,
+			"desc": "Травниця збирає квіти, ти збираєш монстрів. Командна робота!", "gold": int((16 * n1 + lvl * 7) * mul.call(1)), "xp": int((9 * n1 + lvl * 5) * mul.call(1)), "pts": 6 + n1 / 3, "lvl": lvl + 1, "from": int(b.id)})
+	if top >= 2:
+		var kind: String = rng.pick(kinds)
+		var M: Dictionary = DungeonGen.MONSTERS[kind]
+		var n := rng.rangei(10, 16)
+		list.append({"type": "hunt", "target": kind, "name": "[D] Елітне полювання: %s ×%d" % [M.name, n], "need": n, "have": 0, "rank": 2,
+			"desc": "Барон обіцяє медаль. Медаль — дерев'яна, золото — справжнє.", "gold": int((18 * n + lvl * 8) * mul.call(2)), "xp": int((10 * n + lvl * 6) * mul.call(2)), "pts": 8 + n / 2, "lvl": lvl + 2, "from": int(b.id)})
+	if top >= 3:
+		var far := wd.dungeons.filter(func(d): return not d.final and d.type != "hellgate" and int(d.level) >= lvl + 1 and Vector2(d.x, d.y).distance_to(bv) < 130)
+		far.sort_custom(func(a, c): return int(a.level) < int(c.level))
+		if not far.is_empty():
+			var d: Dictionary = far[mini(far.size() - 1, rng.rangei(0, 2))]
+			list.append({"type": "clear", "target": int(d.id), "name": "[C] Небезпечна зачистка: «%s»" % d.name, "need": 1, "have": 0, "rank": 3,
+				"desc": "Звідти не повернулися дві групи. Третя — це ти. Без тиску.", "gold": int((60 + int(d.level) * 30) * mul.call(3)), "xp": int((40 + int(d.level) * 20) * mul.call(3)), "pts": 14 + int(d.level) / 2, "lvl": int(d.level), "from": int(b.id)})
+	if top >= 4:
+		var ft := wd.baronies.filter(func(x): return x.id != b.id and x.type in ["city", "capital", "port", "fortress"] and Vector2(x.x, x.y).distance_to(bv) > 50 and Vector2(x.x, x.y).distance_to(bv) < 140)
+		if not ft.is_empty():
+			var t2: Dictionary = rng.pick(ft)
+			list.append({"type": "visit", "target": int(t2.id), "name": "[B] Королівський кур'єр: %s" % t2.name, "need": 1, "have": 0, "rank": 4,
+				"desc": "Запечатаний лист. Не відкривати. Навіть якщо дуже хочеться. Особливо тоді.", "gold": int((80 + int(Vector2(t2.x, t2.y).distance_to(bv)) * 3) * mul.call(4)), "xp": int((60 + lvl * 8) * mul.call(4)), "pts": 18, "lvl": lvl, "from": int(b.id)})
+	if top >= 5:
+		var hg := wd.dungeons.filter(func(d): return d.type == "hellgate")
+		hg.sort_custom(func(a, c): return Vector2(a.x, a.y).distance_to(bv) < Vector2(c.x, c.y).distance_to(bv))
+		if not hg.is_empty():
+			var d: Dictionary = hg[0]
+			list.append({"type": "clear", "target": int(d.id), "name": "[A] Зачинити Пекельну браму «%s»" % d.name, "need": 1, "have": 0, "rank": 5,
+				"desc": "Демони знову лізуть. Королі тремтять. Гільдія вірить у тебе (і в страховку).", "gold": int((200 + int(d.level) * 45) * mul.call(5)), "xp": int((120 + int(d.level) * 30) * mul.call(5)), "pts": 30, "lvl": int(d.level), "from": int(b.id)})
+	if top >= 6:
+		var kind2: String = rng.pick(kinds)
+		var M2: Dictionary = DungeonGen.MONSTERS[kind2]
+		list.append({"type": "hunt", "target": kind2, "name": "[S] Легендарний контракт: %s ×30" % M2.name, "need": 30, "have": 0, "rank": 6,
+			"desc": "Сама королева підписала. Барди вже пишуть пісню — бракує лише фіналу.", "gold": int((40 * 30 + lvl * 20) * mul.call(6)), "xp": int((20 * 30 + lvl * 12) * mul.call(6)), "pts": 45, "lvl": lvl + 5, "from": int(b.id)})
 	# чисти старі дошки, щоб сейв не ріс
 	for k in g.boards.keys():
 		if int(String(k).split(":")[1]) < week - 1:
@@ -93,7 +157,7 @@ static func is_active(q: Dictionary) -> bool:
 
 static func accept(q: Dictionary) -> bool:
 	var g := state()
-	if g.active.size() >= MAX_ACTIVE or is_active(q):
+	if g.active.size() >= MAX_ACTIVE or is_active(q) or not can_take(q):
 		return false
 	var c := q.duplicate(true)
 	c.have = 0
@@ -137,19 +201,20 @@ static func turn_in(i: int) -> String:
 	if q.type == "ore":
 		p.ore[q.target] = int(p.ore[q.target]) - int(q.need)
 	var r0 := rank_i(g)
-	p.gold = int(p.gold) + int(q.gold)
+	var gold := int(round(int(q.gold) * (1.0 + r0 * RANK_REWARD)))
+	p.gold = int(p.gold) + gold
 	var ups := Player.add_xp(p, int(q.xp))
 	var pts := int(round(int(q.pts) * Clan.fame_mul()))
 	g.points = int(g.points) + pts
 	g.done = int(g.done) + 1
 	g.active.remove_at(i)
-	var txt := "+%d 💰 · +%d досвіду · +%d очок гільдії" % [int(q.gold), int(q.xp), pts]
+	var txt := "+%d 💰 · +%d досвіду · +%d очок гільдії" % [gold, int(q.xp), pts]
 	for t in Clan.add_xp(15 + int(q.pts)):
 		txt += " · " + t
 	if ups > 0:
 		txt += " · новий рівень %d!" % int(p.lvl)
 	if rank_i(g) > r0:
-		txt += " · 🎖️ ранг %s!" % rank_name(g)
+		txt += " · 🎖️ ранг %s — %s! Нові завдання на дошці." % [rank_name(g), RANK_TITLES[rank_i(g)]]
 	return txt
 
 

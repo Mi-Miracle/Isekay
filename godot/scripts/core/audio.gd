@@ -1,6 +1,8 @@
 ## Автозавантаження Audio: музика з плавним переходом між настроями і звукові ефекти.
 ## Треки й ефекти згенеровані tools/gen_audio.py (assets/audio/music/*.ogg, assets/audio/sfx/*.wav).
 ## Власна музика гравця — тека «music» поруч із .exe (track1, track2… і menu), див. scan_music().
+## 📻 Радіо: треки з теки radio/ у репозиторії GitHub качаються у фоні в user://radio і грають
+## впереміш із базовою музикою в меню й у грі. Нові файли в репозиторії з'являються без оновлення гри.
 ## Гучність — Game.settings.music_vol / sfx_vol (0..1), шини «Music» і «SFX».
 extends Node
 
@@ -38,6 +40,7 @@ func _ready() -> void:
 		_pool.append(s)
 	apply_volume()
 	scan_music()
+	_radio_init()
 	get_tree().node_added.connect(func(n):
 		if n is BaseButton:
 			n.pressed.connect(func(): sfx("click", -4.0)))
@@ -217,14 +220,19 @@ func _advance(first := false) -> void:
 		# меню: базова тема + menu* + усі треки автора/гравця впереміш
 		pool += _menu.map(func(x): return "file:" + x)
 		pool += _custom.map(func(x): return "file:" + x)
+		pool += _radio_ready.map(func(x): return "file:" + x)
 	elif name in AMBIENT:
 		pool += _custom.map(func(x): return "file:" + x)
+		pool += _radio_ready.map(func(x): return "file:" + x)
 	if pool.is_empty():
 		return
 	var pool_n := pool.size()
 	if pool_n > 1:
 		pool.erase(now_playing)
 	var pick: String = pool[0] if first and not (name in AMBIENT) and name != "title" else pool.pick_random()
+	if _force_pick != "" and pool.has(_force_pick):
+		pick = _force_pick
+	_force_pick = ""
 	var st: AudioStream
 	var custom := pick.begins_with("file:")
 	if custom:
@@ -232,6 +240,7 @@ func _advance(first := false) -> void:
 		if st == null:
 			_custom.erase(pick.substr(5))
 			_menu.erase(pick.substr(5))
+			_radio_ready.erase(pick.substr(5))
 			_advance(first)
 			return
 		var single := name == "title" and pool_n == 1
@@ -240,9 +249,12 @@ func _advance(first := false) -> void:
 		_next_t = -1.0 if single and "loop" in st else maxf(5.0, st.get_length() - (0.0 if single else FADE))
 	else:
 		st = _load(MUSIC_DIR + pick + ".ogg")
-		var many := _variants(name).size() + (_custom.size() if name in AMBIENT else 0) + (_custom.size() + _menu.size() if name == "title" else 0) > 1
+		var extra := _custom.size() + _radio_ready.size()
+		var many := _variants(name).size() + (extra if name in AMBIENT else 0) + (extra + _menu.size() if name == "title" else 0) > 1
 		_next_t = maxf(75.0, st.get_length() * 2.0) if many else -1.0
 	_playing_custom = custom
+	if pick.begins_with("file:" + RADIO_DIR):
+		_radio_heard = true
 	now_playing = pick
 	_crossfade(st)
 
@@ -337,3 +349,118 @@ static func world_mood(terrain: int, demon: bool) -> String:
 		Defs.T.FOREST, Defs.T.JUNGLE, Defs.T.SWAMP:
 			return "forest"
 	return "field"
+
+
+# ---------------------------------------------------------------- 📻 радіо з репозиторію
+
+const RADIO_API := "https://api.github.com/repos/Mi-Miracle/Isekay/contents/radio"
+const RADIO_DIR := "user://radio/"
+var _radio_ready: Array = []      # шляхи вже скачаних треків (готові грати)
+var _radio_queue: Array = []      # {name, url, size} — ще качаються
+var _radio_http: HTTPRequest
+var radio_status := "📻 Радіо: вимкнено"
+var _radio_heard := false
+var _force_pick := ""         # чи вже звучав трек радіо (перший скачаний вмикаємо одразу)
+
+
+func radio_on() -> bool:
+	return bool(Game.settings.get("radio", true)) and OS.get_environment("ISEKAY_NORADIO") == ""
+
+
+func radio_count() -> int:
+	return _radio_ready.size()
+
+
+## Старт радіо: спершу — те, що вже скачано (грає й без інтернету), потім список з GitHub.
+func _radio_init() -> void:
+	_radio_ready.clear()
+	_radio_queue.clear()
+	if not radio_on():
+		radio_status = "📻 Радіо: вимкнено"
+		return
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(RADIO_DIR))
+	var d := DirAccess.open(RADIO_DIR)
+	if d:
+		for fn in d.get_files():
+			if fn.get_extension().to_lower() in AUDIO_EXT:
+				_radio_ready.append(RADIO_DIR + fn)
+	_radio_ready.sort()
+	radio_status = "📻 Радіо: підключаюсь до GitHub… (у кеші %d)" % _radio_ready.size()
+	if _radio_http == null:
+		_radio_http = HTTPRequest.new()
+		_radio_http.use_threads = true
+		_radio_http.timeout = 120.0
+		add_child(_radio_http)
+	_radio_http.request_completed.connect(_on_radio_list, CONNECT_ONE_SHOT)
+	if _radio_http.request(RADIO_API, ["User-Agent: Dyvosvit-Game", "Accept: application/vnd.github+json"]) != OK:
+		radio_status = "📻 Радіо: немає мережі (у кеші %d)" % _radio_ready.size()
+
+
+## Перезапустити радіо (кнопка в налаштуваннях).
+func radio_refresh() -> void:
+	if _radio_http:
+		_radio_http.cancel_request()
+		for c in _radio_http.request_completed.get_connections():
+			_radio_http.request_completed.disconnect(c.callable)
+	_radio_init()
+
+
+func _on_radio_list(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		radio_status = "📻 Радіо: GitHub недоступний (код %d), граю кеш: %d" % [code, _radio_ready.size()]
+		return
+	var data = JSON.parse_string(body.get_string_from_utf8())
+	if not (data is Array):
+		return
+	var want := {}
+	for f in data:
+		if not (f is Dictionary) or str(f.get("type", "")) != "file":
+			continue
+		var nm := str(f.get("name", ""))
+		if not (nm.get_extension().to_lower() in AUDIO_EXT) or str(f.get("download_url", "")) == "":
+			continue
+		want[nm] = true
+		var local := RADIO_DIR + nm
+		var have := FileAccess.file_exists(local) and FileAccess.open(local, FileAccess.READ).get_length() == int(f.get("size", -1))
+		if not have:
+			_radio_ready.erase(local)
+			_radio_queue.append({"name": nm, "url": str(f.download_url), "size": int(f.get("size", 0))})
+	# треки, яких більше нема в репозиторії, прибираємо з кешу
+	for path in _radio_ready.duplicate():
+		if not want.has(str(path).get_file()):
+			_radio_ready.erase(path)
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_radio_queue.shuffle()
+	_radio_next()
+
+
+func _radio_next() -> void:
+	if _radio_queue.is_empty():
+		radio_status = "📻 Радіо: %d трек(ів) з GitHub" % _radio_ready.size()
+		return
+	var it: Dictionary = _radio_queue[0]
+	radio_status = "📻 Радіо: качаю «%s»… (готово %d, ще %d)" % [it.name.get_basename(), _radio_ready.size(), _radio_queue.size()]
+	_radio_http.download_file = ProjectSettings.globalize_path(RADIO_DIR + it.name + ".part")
+	_radio_http.request_completed.connect(_on_radio_file, CONNECT_ONE_SHOT)
+	if _radio_http.request(it.url, ["User-Agent: Dyvosvit-Game"]) != OK:
+		_radio_http.download_file = ""
+		radio_status = "📻 Радіо: не вдалося качати (готово %d)" % _radio_ready.size()
+
+
+func _on_radio_file(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+	var it: Dictionary = _radio_queue.pop_front()
+	_radio_http.download_file = ""
+	var part := ProjectSettings.globalize_path(RADIO_DIR + it.name + ".part")
+	var fin := ProjectSettings.globalize_path(RADIO_DIR + it.name)
+	if result == HTTPRequest.RESULT_SUCCESS and code == 200 and FileAccess.file_exists(part):
+		DirAccess.remove_absolute(fin)
+		DirAccess.rename_absolute(part, fin)
+		_radio_ready.append(RADIO_DIR + it.name)
+		# перший трек радіо — вмикаємо одразу, якщо зараз меню чи мирна місцевість
+		if not _radio_heard and (track == "title" or track in AMBIENT):
+			_radio_heard = true
+			_force_pick = "file:" + RADIO_DIR + it.name
+			_advance()
+	else:
+		DirAccess.remove_absolute(part)
+	_radio_next()

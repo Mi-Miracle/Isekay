@@ -10,14 +10,22 @@ signal install_done(ok: bool, msg: String)
 const PIPER_WIN := "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip"
 const MODEL_BASE := "https://huggingface.co/rhasspy/piper-voices/resolve/main/uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium"
 
-## Хто яким голосом говорить: speaker (lada/mykyta/tetiana), темп (length_scale, >1 повільніше), висота бліпів.
+## Хто яким голосом говорить: spk — диктор моделі (lada, mykyta — чоловічий, tetiana),
+## ls — темп (length_scale, >1 повільніше), tone — тембр (вища/нижча висота при відтворенні; темп компенсується),
+## pitch — висота бліпів. Невідомі персонажі отримують стабільний голос за хешем імені й статтю.
 const PROFILES := {
-	"Богиня Люмі": {"spk": "tetiana", "ls": 0.92, "pitch": 1.55},
-	"Люмі": {"spk": "tetiana", "ls": 0.92, "pitch": 1.55},
-	"Оповідач": {"spk": "mykyta", "ls": 1.05, "pitch": 0.8},
-	"???": {"spk": "mykyta", "ls": 0.9, "pitch": 0.7},
-	"Світ народжується": {"spk": "lada", "ls": 1.1, "pitch": 1.0},
+	"Богиня Люмі": {"spk": "tetiana", "ls": 0.86, "tone": 1.12, "pitch": 1.55},
+	"Люмі": {"spk": "tetiana", "ls": 0.86, "tone": 1.12, "pitch": 1.55},
+	"Оповідач": {"spk": "mykyta", "ls": 0.98, "tone": 0.95, "pitch": 0.8},
+	"???": {"spk": "mykyta", "ls": 0.92, "tone": 0.86, "pitch": 0.7},
+	"Світ народжується": {"spk": "lada", "ls": 1.0, "tone": 0.97, "pitch": 1.0},
+	"Наставник": {"spk": "mykyta", "ls": 1.02, "tone": 0.88, "pitch": 0.7},
+	"Майстриня гільдії": {"spk": "lada", "ls": 0.9, "tone": 1.0, "pitch": 1.1},
 }
+## Шум моделі — трохи більше варіацій тривалості звуків, ніж за замовчуванням: інтонація живіша.
+const NOISE_SCALE := 0.72
+const NOISE_W := 0.92
+const SENT_SILENCE := 0.12
 
 var _player: AudioStreamPlayer
 var _blip: AudioStream
@@ -37,6 +45,11 @@ func _ready() -> void:
 	_player = AudioStreamPlayer.new()
 	_player.bus = "SFX"
 	add_child(_player)
+	_player.finished.connect(_play_next)
+	# прогрів: модель вантажиться у фоні одразу, тож перша репліка звучить без затримки
+	(func():
+		if mode() == "neural" and installed() and not ("--selftest" in OS.get_cmdline_user_args()):
+			_server()).call_deferred()
 	_blip = load("res://assets/audio/sfx/blip.wav") if ResourceLoader.exists("res://assets/audio/sfx/blip.wav") else null
 
 
@@ -103,11 +116,21 @@ func installed() -> bool:
 	return FileAccess.file_exists(exe_path()) and FileAccess.file_exists(model_path()) and FileAccess.file_exists(model_path() + ".json")
 
 
-func _profile(who: String) -> Dictionary:
+func _profile(who: String, gender: String = "") -> Dictionary:
 	if PROFILES.has(who):
 		return PROFILES[who]
 	var h := absi(hash(who))
-	return {"spk": ["lada", "mykyta", "tetiana"][h % 3], "ls": 0.95 + (h % 5) * 0.03, "pitch": 0.75 + (h % 7) * 0.12}
+	var spk: String = ["lada", "mykyta", "tetiana"][h % 3]
+	if gender == "m":
+		spk = "mykyta"
+	elif gender == "f":
+		spk = str(["lada", "tetiana"][h % 2])
+	var tone := (0.86 + (h % 7) * 0.025) if spk == "mykyta" else (0.97 + (h % 7) * 0.03)
+	return {"spk": spk, "ls": 0.86 + (h / 7 % 5) * 0.04, "tone": tone, "pitch": tone * (0.8 if spk == "mykyta" else 1.25)}
+
+
+func speed() -> float:
+	return clampf(float(Game.settings.get("voice_speed", 1.0)), 0.6, 1.6)
 
 
 ## Бліп для літери під час «друкування» тексту.
@@ -124,25 +147,59 @@ func blip(who: String, ch: String) -> void:
 	Audio.sfx_stream(_blip, linear_to_db(volume()) - 4.0, float(_profile(who).pitch) * randf_range(0.92, 1.1))
 
 
-## Озвучити репліку нейроголосом (якщо встановлено й увімкнено).
-func say(who: String, text: String) -> void:
+## Озвучити репліку нейроголосом (якщо встановлено й увімкнено). gender: "m"/"f"/"" — для невідомих персонажів.
+## Текст ріжеться на речення: перше починає звучати, поки решта ще синтезується.
+func say(who: String, text: String, gender: String = "") -> void:
 	stop()
+	say_more(who, text, gender)
+
+
+## Додати репліку в чергу (не перебиваючи поточну) — для діалогів з кількох реплік.
+func say_more(who: String, text: String, gender: String = "") -> void:
 	if mode() != "neural" or not installed() or volume() <= 0.01:
 		return
 	var clean := text.replace("«", "").replace("»", "").replace("*", "").replace("✨", "").strip_edges()
 	var re := RegEx.create_from_string("[^\\p{L}\\p{N}\\s\\.,!?:;'’\\-—…]")
-	clean = re.sub(clean, "", true).strip_edges().left(400)
+	clean = re.sub(clean, "", true).strip_edges().left(600)
 	if clean == "":
 		return
-	_job += 1
-	var P := _profile(who)
-	_queue = [{"job": _job, "text": clean, "spk": P.spk, "ls": P.ls}]
+	var P := _profile(who, gender)
+	var tone := float(P.get("tone", 1.0))
+	# темп: профіль × налаштування; тембр піднімає й швидкість відтворення — компенсуємо довжиною
+	var ls := float(P.ls) / speed() * tone
+	for sent in _sentences(clean):
+		_queue.append({"job": _job, "text": sent, "spk": P.spk, "ls": ls, "tone": tone * randf_range(0.985, 1.015)})
 	_pump()
+
+
+## Розбити на речення (довгі — ще й по комах), щоб перше звучало якнайшвидше.
+static func _sentences(t: String) -> Array:
+	var out: Array = []
+	var cur := ""
+	for i in t.length():
+		var ch := t[i]
+		cur += ch
+		var end := ch in [".", "!", "?", "…"] and (i + 1 >= t.length() or t[i + 1] == " ")
+		var soft := ch in [",", ";", ":", "—"] and cur.length() > 90
+		if (end or soft) and cur.strip_edges().length() > 1:
+			out.append(cur.strip_edges())
+			cur = ""
+	if cur.strip_edges() != "":
+		out.append(cur.strip_edges())
+	# дуже короткі шматки (вигуки) клеїмо до наступних
+	var merged: Array = []
+	for x in out:
+		if not merged.is_empty() and str(merged[-1]).length() < 14:
+			merged[-1] = str(merged[-1]) + " " + str(x)
+		else:
+			merged.append(x)
+	return merged
 
 
 func stop() -> void:
 	_job += 1
 	_queue.clear()
+	_ready_q.clear()
 	if _player.playing:
 		_player.stop()
 
@@ -152,17 +209,168 @@ func is_playing() -> bool:
 
 
 func speaking() -> bool:
-	return _player.playing or (_thread != null and _thread.is_alive())
+	return _player.playing or not _queue.is_empty() or not _pending.is_empty() or (_thread != null and _thread.is_alive())
+
+
+# ---------------------------------------------------------------- синтез
+
+## Готові до відтворення шматки {job, wav, tone} — грають по черзі.
+var _ready_q: Array = []
+## Шматки, віддані постійному процесу piper і ще не готові: wav → {job, tone}.
+var _pending := {}
+var _srv := {}            # постійний процес piper (OS.execute_with_pipe): stdio, stderr, pid
+var _srv_ok := true       # якщо процес не запустився — працюємо старим способом (окремий запуск на репліку)
+var _srv_thread: Thread
+
+
+func _cache_key(j: Dictionary, sid: int) -> String:
+	return ("%s|%d|%.2f|%.2f|%.2f" % [j.text, sid, float(j.ls), NOISE_SCALE, NOISE_W]).sha1_text()
+
+
+func _cache_dir() -> String:
+	var cache := dir().path_join("cache")
+	DirAccess.make_dir_recursive_absolute(cache)
+	return cache
+
+
+## Постійний процес: модель вантажиться один раз, далі кожна фраза — десяті частки секунди.
+func _server() -> bool:
+	if not _srv_ok:
+		return false
+	if not _srv.is_empty() and OS.is_process_running(int(_srv.pid)):
+		return true
+	var args := ["--model", model_path(), "--json-input", "--noise_scale", str(NOISE_SCALE), "--noise_w", str(NOISE_W),
+		"--sentence_silence", str(SENT_SILENCE), "-q"]
+	if OS.get_name() == "Windows":
+		args += ["--espeak_data", dir().path_join("piper/espeak-ng-data")]
+	_srv = OS.execute_with_pipe(exe_path(), args, false)
+	if _srv.is_empty() or not (_srv.get("stdio") is FileAccess):
+		_srv = {}
+		_srv_ok = false
+		_log("постійний piper не запустився — перехід на окремі запуски")
+		return false
+	if _srv_thread != null and not _srv_thread.is_alive():
+		_srv_thread.wait_to_finish()
+		_srv_thread = null
+	if _srv_thread == null:
+		_srv_thread = Thread.new()
+		_srv_thread.start(_srv_reader.bind(_srv.stdio, int(_srv.pid)))
+	return true
+
+
+## Потік читання stdout piper: після кожної фрази він друкує шлях до готового wav.
+func _srv_reader(io: FileAccess, pid: int) -> void:
+	var buf := ""
+	while OS.is_process_running(pid) and io.is_open():
+		var line := io.get_line()
+		if line == "":
+			OS.delay_msec(25)
+			continue
+		buf += line
+		if buf.strip_edges().ends_with(".wav"):
+			call_deferred("_on_wav", buf.strip_edges())
+			buf = ""
+	call_deferred("_on_srv_dead")
+
+
+func _on_srv_dead() -> void:
+	_srv = {}
+	# недороблені шматки — переозвучити старим способом
+	for wav in _pending.keys():
+		if not FileAccess.file_exists(wav):
+			_srv_ok = false
+		_on_wav(wav)
+	_pending.clear()
+
+
+func _on_wav(wav: String) -> void:
+	wav = wav.replace("\\", "/")
+	var key := ""
+	for k in _pending.keys():
+		if str(k).replace("\\", "/") == wav:
+			key = k
+	if key == "":
+		return
+	var it: Dictionary = _pending[key]
+	_pending.erase(key)
+	if int(it.job) == _job and FileAccess.file_exists(key):
+		_ready_q.append({"job": it.job, "wav": key, "tone": it.tone, "order": it.order})
+		_ready_q.sort_custom(func(a, b): return int(a.order) < int(b.order))
+	_play_next()
+
+
+var _order := 0
 
 
 func _pump() -> void:
-	if _queue.is_empty() or (_thread != null and _thread.is_alive()):
+	while not _queue.is_empty():
+		var j: Dictionary = _queue.pop_front()
+		if int(j.job) != _job:
+			continue
+		var sid := _speaker_id(str(j.spk))
+		var key := _cache_key(j, sid)
+		var wav := _cache_dir().path_join(key + ".wav")
+		_order += 1
+		var it := {"job": j.job, "tone": j.tone, "order": _order}
+		if FileAccess.file_exists(wav):
+			_ready_q.append({"job": j.job, "wav": wav, "tone": j.tone, "order": _order})
+			continue
+		if _server():
+			_pending[wav] = it
+			var line := JSON.stringify({"text": str(j.text), "speaker_id": sid, "output_file": wav, "length_scale": float(j.ls)})
+			var io: FileAccess = _srv.stdio
+			io.store_line(line)
+			io.flush()
+		else:
+			_pending[wav] = it
+			_oneshot(j, sid, key, wav)
+	_play_next()
+
+
+## Запасний шлях (piper без постійного процесу): окремий запуск на кожну фразу у потоці.
+func _oneshot(j: Dictionary, sid: int, key: String, wav: String) -> void:
+	_oneshot_q.append([j, sid, key, wav])
+	if _thread != null and _thread.is_alive():
 		return
 	if _thread != null:
 		_thread.wait_to_finish()
-	var j: Dictionary = _queue.pop_front()
 	_thread = Thread.new()
-	_thread.start(_synth.bind(j))
+	_thread.start(_oneshot_run)
+
+
+var _oneshot_q: Array = []
+
+
+func _oneshot_run() -> void:
+	while true:
+		var a: Array = []
+		if not _oneshot_q.is_empty():
+			a = _oneshot_q.pop_front()
+		if a.is_empty():
+			return
+		_synth_once(a[0], a[1], a[2], a[3])
+		call_deferred("_on_wav", a[3])
+
+
+func _synth_once(j: Dictionary, sid: int, key: String, wav: String) -> void:
+	var txt := _cache_dir().path_join(key + ".txt")
+	var f := FileAccess.open(txt, FileAccess.WRITE)
+	f.store_string(str(j.text) + "\n")
+	f.close()
+	var out: Array = []
+	var code := 0
+	# у скрипт ідуть лише ASCII-аргументи: ключ кешу, темп і номер голосу; скрипт сам переходить у теку голосу
+	var args := [key, "%.2f" % float(j.ls), str(sid)]
+	if OS.get_name() == "Windows":
+		code = OS.execute("cmd.exe", ["/c", _helper().replace("/", "\\")] + args, out, true, false)
+	else:
+		code = OS.execute("sh", [_helper()] + args, out, true, false)
+	DirAccess.remove_absolute(txt)
+	if not FileAccess.file_exists(wav):
+		last_error = "piper не створив звук (код %d): %s" % [code, "".join(PackedStringArray(out)).strip_edges().left(300)]
+		_log(last_error)
+	else:
+		last_error = ""
 
 
 func _speaker_id(name: String) -> int:
@@ -171,35 +379,6 @@ func _speaker_id(name: String) -> int:
 		if js is Dictionary and js.get("speaker_id_map") is Dictionary:
 			_speakers = js.speaker_id_map
 	return int(_speakers.get(name, {"lada": 0, "mykyta": 1, "tetiana": 2}.get(name, 0)))
-
-
-## Потік: текст → wav через piper (кеш за хешем), потім програти в головному потоці.
-func _synth(j: Dictionary) -> void:
-	var cache := dir().path_join("cache")
-	DirAccess.make_dir_recursive_absolute(cache)
-	var sid := _speaker_id(str(j.spk))
-	var key := ("%s|%d|%.2f" % [j.text, sid, float(j.ls)]).sha1_text()
-	var wav := cache.path_join(key + ".wav")
-	if not FileAccess.file_exists(wav):
-		var txt := cache.path_join(key + ".txt")
-		var f := FileAccess.open(txt, FileAccess.WRITE)
-		f.store_string(str(j.text) + "\n")
-		f.close()
-		var out: Array = []
-		var code := 0
-		# у скрипт ідуть лише ASCII-аргументи: ключ кешу, темп і номер голосу; скрипт сам переходить у теку голосу
-		var args := [key, "%.2f" % float(j.ls), str(sid)]
-		if OS.get_name() == "Windows":
-			code = OS.execute("cmd.exe", ["/c", _helper().replace("/", "\\")] + args, out, true, false)
-		else:
-			code = OS.execute("sh", [_helper()] + args, out, true, false)
-		DirAccess.remove_absolute(txt)
-		if not FileAccess.file_exists(wav):
-			last_error = "piper не створив звук (код %d): %s" % [code, "".join(PackedStringArray(out)).strip_edges().left(300)]
-			_log(last_error)
-		else:
-			last_error = ""
-	call_deferred("_play", int(j.job), wav)
 
 
 func _log(msg: String) -> void:
@@ -231,14 +410,27 @@ func test_voice() -> void:
 	say("Богиня Люмі", "Привіт! Це Люмі. Якщо ти мене чуєш — озвучка працює!")
 
 
-func _play(job: int, wav: String) -> void:
-	if job == _job and FileAccess.file_exists(wav):
-		var st := AudioStreamWAV.load_from_file(wav)
-		if st:
-			_player.stream = st
-			_player.volume_db = linear_to_db(maxf(0.0001, volume()))
-			_player.play()
-	_pump()
+## Грати наступний готовий шматок — строго по порядку речень.
+func _play_next() -> void:
+	if _player.playing:
+		return
+	_ready_q = _ready_q.filter(func(x): return int(x.job) == _job)
+	if _ready_q.is_empty():
+		return
+	var it: Dictionary = _ready_q[0]
+	# чекаємо, поки готове саме наступне за порядком речення
+	for w in _pending.values():
+		if int(w.job) == _job and int(w.order) < int(it.order):
+			return
+	_ready_q.pop_front()
+	var st := AudioStreamWAV.load_from_file(it.wav)
+	if st:
+		_player.stream = st
+		_player.pitch_scale = clampf(float(it.tone), 0.7, 1.4)
+		_player.volume_db = linear_to_db(maxf(0.0001, volume()))
+		_player.play()
+	else:
+		_play_next()
 
 
 # ---------------------------------------------------------------- встановлення
@@ -327,5 +519,9 @@ func _unzip(zip: String, to: String) -> bool:
 
 
 func _exit_tree() -> void:
+	if not _srv.is_empty():
+		OS.kill(int(_srv.pid))
 	if _thread != null:
 		_thread.wait_to_finish()
+	if _srv_thread != null:
+		_srv_thread.wait_to_finish()

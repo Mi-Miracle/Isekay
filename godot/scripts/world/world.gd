@@ -50,6 +50,7 @@ var _autosave_t := 0.0
 var _mood_t := 0.0
 var _mood_pending := ""
 var _mood_n := 0
+var _tired_said := false
 
 
 func _ready() -> void:
@@ -82,6 +83,7 @@ func _on_generated(data: WorldData) -> void:
 	if not Game.state.has("day_ticked"):
 		Game.state.day_ticked = Game.day_of(Game.state.minutes)
 	_seen_seq = int(pol.P.get("seq", 0))
+	_tune_paths()
 	_build_scene()
 	_ready_done = true
 	hud.hide_loading()
@@ -329,6 +331,24 @@ func go_to_cell(c: Vector2i) -> bool:
 	if _path.size() > 1:
 		_path.remove_at(0)
 	return true
+
+
+## Шляхи для кліку мишкою: дороги — найдешевші, тож герой сам виходить на найближчу дорогу,
+## іде нею й лише наприкінці сходить до цілі. Мінімальна вага 1 — евристика A* лишається чесною.
+func _tune_paths() -> void:
+	var A := wd.astar
+	for y in Defs.H:
+		for x in Defs.W:
+			var i := y * Defs.W + x
+			if not Defs.is_land(wd.terrain[i]):
+				continue
+			var c := Vector2i(x, y)
+			if wd.road[i] == 2:
+				A.set_point_weight_scale(c, 1.0)
+			elif wd.road[i] == 1:
+				A.set_point_weight_scale(c, 1.3)
+			else:
+				A.set_point_weight_scale(c, WorldGen.cell_cost(wd.terrain, wd.river, i) * 7.0)
 
 
 func toggle_realms() -> void:
@@ -932,7 +952,17 @@ func _move_hero(delta: float) -> void:
 			tp = (Vector2(_path[0]) + Vector2(0.5, 0.5)) * CELL
 			to = tp - hero.position
 		dir = to.normalized()
-	hero.running = Input.is_key_pressed(KEY_SHIFT)
+	var pl0 := Player.ensure(Game.state)
+	var want_run := Input.is_key_pressed(KEY_SHIFT) and dir != Vector2.ZERO
+	hero.running = want_run and Progress.run_tick(pl0, delta, Travel.riding())
+	if not hero.running:
+		Progress.rest_tick(pl0, delta, dir != Vector2.ZERO)
+		if want_run and bool(pl0.get("tired", false)) and not _tired_said:
+			_tired_said = true
+			hud.toast("😮‍💨 Видихся! Біг повернеться, коли ⚡ стаміна трохи відновиться.", Color("#ffd36e"), 3.0)
+	if not want_run:
+		_tired_said = false
+	hud.set_stamina(Progress.stamina(pl0) / Progress.stamina_max(pl0), bool(pl0.get("tired", false)))
 	if dir == Vector2.ZERO:
 		hero.moving = false
 		return
@@ -1267,7 +1297,7 @@ func _selftest() -> void:
 	var brd := Guild.board(wd, tb)
 	var hunt: Dictionary = {}
 	for q in brd:
-		if q.type == "hunt":
+		if q.type == "hunt" and Guild.can_take(q) and hunt.is_empty():
 			hunt = q
 	Guild.accept(brd[0])
 	if not hunt.is_empty():
@@ -1452,6 +1482,38 @@ func _selftest() -> void:
 	hud.close_overlay()
 	Selftest.step("skill_slots", sk_all.size() == 6 and after[3] == sk_all[5].id and after.size() == 5, "%s → %s" % [before, after])
 	Classes.assign(pl2, 3, str(before[3]))
+	# v0.25: прокачка, наставник, стаміна, ранги гільдії, нове вікно спорядження
+	var lv0 := int(pl2.lvl)
+	pl2.lvl = maxi(lv0, 24)
+	Progress.ensure(pl2)
+	var a0 := Player.atk(pl2)
+	var fr0 := Progress.free_pts(pl2)
+	Progress.add(pl2, "str", 10)
+	var a1 := Player.atk(pl2)
+	pl2.gold = int(pl2.gold) + 5000
+	var le := Progress.learn(pl2, "m_shockwave")
+	var has_m := not Classes.skill_of(pl2, "m_shockwave").is_empty()
+	var st0 := Progress.stamina(pl2)
+	Progress.run_tick(pl2, 1.0, false)
+	Selftest.step("v25_progress", fr0 == (int(pl2.lvl) - 1) * Progress.PER_LVL and a1 > a0 and le == "" and has_m and Progress.stamina(pl2) < st0,
+		"очок %d, атака %d → %d, наставник: «%s», стаміна %d → %d, %s" % [fr0, int(a0), int(a1), le, int(st0), int(Progress.stamina(pl2)), Guild.rank_line(Guild.state())])
+	hud._inv_slot = "weapon"
+	Player.give_item(pl2, Items.make(str(pl2.cls), int(pl2.lvl), 2, "helmet"))
+	Player.give_item(pl2, Items.make(str(pl2.cls), int(pl2.lvl), 4, "weapon"))
+	hud._inv_sel = pl2.bag.size() - 1
+	hud.open_inventory()
+	await tree.create_timer(0.6).timeout
+	Selftest.shot(self, "21c_inventory_slot")
+	hud._inv_slot = ""
+	hud._inv_sel = -1
+	hud.open_mentor({})
+	await tree.create_timer(0.6).timeout
+	Selftest.shot(self, "21d_mentor")
+	hud.close_overlay()
+	Progress.respec(pl2)
+	pl2.lvl = lv0
+	pl2.learned = []
+	Classes.clear_cache()
 	# v0.18: 17 класів, дерево класу (гілка → майстер → вознесіння), Майстер на всі руки
 	var types := ["arc", "nova", "projectile", "fan", "aoe_at", "meteor", "cloud", "heal", "shield", "buff", "blink", "charge"]
 	var bad: Array = []

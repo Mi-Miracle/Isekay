@@ -74,6 +74,17 @@ func _ready() -> void:
 	_slider(a, "🎵 Музика", "music_vol", 0.0, 1.0, 0.05, true)
 	_slider(a, "🔔 Звуки", "sfx_vol", 0.0, 1.0, 0.05, true)
 	_note(a, "0% — вимкнено. Музика змінюється за місцевістю, у містах, тавернах, удома й у підземеллях.")
+	var rinfo := _lbl(Audio.radio_status, 18)
+	_toggle(a, "📻 Радіо з GitHub (треки автора грають у меню й у грі)", "radio", func(_on):
+		Audio.radio_refresh()
+		rinfo.text = Audio.radio_status)
+	a.add_child(rinfo)
+	var rt := Timer.new()
+	rt.wait_time = 1.0
+	rt.autostart = true
+	rt.timeout.connect(func(): rinfo.text = Audio.radio_status)
+	a.add_child(rt)
+	_note(a, "Треки качаються з теки radio у репозиторії гри і зберігаються на диску — наступного разу грають навіть без інтернету. Нові пісні з'являються самі, без оновлення гри.")
 	var cc := Audio.custom_count()
 	var info := _lbl("📁 Власна музика: %d трек(ів) у грі, %d для меню." % [cc.x, cc.y], 18)
 	a.add_child(info)
@@ -89,6 +100,7 @@ func _ready() -> void:
 	rescan.text = "🔄 Оновити"
 	rescan.pressed.connect(func():
 		Audio.scan_music()
+		Audio.radio_refresh()
 		var c2 := Audio.custom_count()
 		info.text = "📁 Власна музика: %d трек(ів) у грі, %d для меню." % [c2.x, c2.y]
 		var t := Audio.track
@@ -107,6 +119,8 @@ func _ready() -> void:
 		Game.save_settings())
 	a.add_child(vm)
 	_slider(a, "🗣️ Гучність голосу", "voice_vol", 0.0, 1.0, 0.05, true)
+	_slider(a, "⏩ Темп мовлення", "voice_speed", 0.6, 1.6, 0.05, true)
+	_note(a, "Кожен персонаж має свій голос, тембр і темп: Люмі — дзвінка й швидка, лорди — басовиті, легенди й городяни — кожен по-своєму.")
 	var vst := _lbl("", 17)
 	a.add_child(vst)
 	var vrow := HBoxContainer.new()

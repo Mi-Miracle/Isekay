@@ -103,6 +103,10 @@ static var _all: Dictionary = {}
 static var _cache: Dictionary = {}
 
 
+static func clear_cache() -> void:
+	_cache.clear()
+
+
 ## Усі класи: шість рідних + перенесені зі старої версії.
 static func all() -> Dictionary:
 	if _all.is_empty():
@@ -269,7 +273,7 @@ static func jack_learn(p: Dictionary, id: String) -> String:
 static func full(p: Dictionary) -> Dictionary:
 	var key := str(p.get("cls", "swordsman"))
 	var P := path(p)
-	var sig := "%s|%s|%s|%s|%s" % [key, P.branch, P.master, P.asc, ",".join(PackedStringArray(jack_list(p))) if key == "jack" else ""]
+	var sig := "%s|%s|%s|%s|%s|%s" % [key, P.branch, P.master, P.asc, ",".join(PackedStringArray(jack_list(p))) if key == "jack" else "", ",".join(PackedStringArray(Progress.learned(p)))]
 	if _cache.has(sig):
 		return _cache[sig]
 	var C: Dictionary = info(key).duplicate()
@@ -285,6 +289,8 @@ static func full(p: Dictionary) -> Dictionary:
 		for id in jack_list(p):
 			if pool.has(id):
 				sk.append(pool[id])
+	# прийоми, вивчені в наставника, — доступні будь-якому класу
+	sk.append_array(Progress.learned_skills(p))
 	C.skills = sk
 	_cache[sig] = C
 	return C

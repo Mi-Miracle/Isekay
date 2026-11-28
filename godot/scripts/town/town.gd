@@ -333,6 +333,7 @@ func interact() -> void:
 			var n: Dictionary = _near.n
 			var line: String = Heroes.line(n.h) if n.hero else VILLAGER_LINES.pick_random()
 			_bubble = {"text": line, "pos": n.pos, "t": 3.5}
+			Voice.say(str(n.h.name) if n.hero else "Городянин%d" % (int(n.pos.x) * 31 + int(n.pos.y)), line, "f" if n.get("female", false) else "m")
 		"building":
 			hero.moving = false
 			world.hud.open_service(b, _near.b.name)
