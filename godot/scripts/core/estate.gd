@@ -264,6 +264,7 @@ static func buy_house(b: Dictionary) -> String:
 		return "Потрібно %d 💰." % cost
 	p.gold = int(p.gold) - cost
 	Game.state.house = {"barony": int(b.id), "lvl": 0, "annex": [], "plots": [], "stash": [], "slept": -1}
+	Domain.home()  # v0.33: дім ставиться окремо на вільній ділянці королівства
 	return ""
 
 
@@ -440,7 +441,7 @@ static func buy_land(b: Dictionary) -> String:
 		return "Корона дарує землі лише авантюристам рангу %s і вище." % Guild.RANKS[int(T.rank)]
 	if Game.world == null:
 		return "Світ ще не готовий."
-	return Domain.found(Game.world, Vector2i(int(b.x), int(b.y)))
+	return Domain.found(Game.world, Vector2i(int(b.x), int(b.y)), false, true)
 
 
 static func upgrade_land() -> String:

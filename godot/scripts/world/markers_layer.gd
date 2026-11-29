@@ -83,10 +83,10 @@ func _post(k: float) -> void:
 func _draw_own(k: float) -> void:
 	var h := Estate.house()
 	var t := Time.get_ticks_msec() / 1000.0
-	if not h.is_empty():
-		var B: Dictionary = wd.baronies[int(h.barony)]
-		var p := Vector2(B.x + 1.6, B.y - 0.4) * cell
-		var u := cell * k * 0.9
+	var hh := Domain.home_cell()
+	if not h.is_empty() and hh.x >= 0:
+		var p := (Vector2(hh) + Vector2(0.5, 0.6)) * cell
+		var u := cell * k * 1.2
 		draw_circle(p, u * (1.0 + 0.08 * sin(t * 3.0)), Color(1, 0.4, 0.7, 0.35))
 		draw_rect(Rect2(p.x - u * 0.45, p.y - u * 0.2, u * 0.9, u * 0.6), Color("#fff0f6"))
 		draw_rect(Rect2(p.x - u * 0.12, p.y + u * 0.1, u * 0.24, u * 0.3), Color("#8a4a2a"))

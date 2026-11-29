@@ -110,7 +110,7 @@ static func migrate(wd: WorldData) -> void:
 	var old = Game.state.get("land")
 	if old is Dictionary and not old.is_empty():
 		var B: Dictionary = wd.baronies[int(old.get("barony", wd.start_barony))]
-		var c := find_spot(wd, Vector2i(int(B.x), int(B.y)))
+		var c := realm_spot(wd, int(B.owner), Vector2i(int(B.x), int(B.y)))
 		old.id = int(d.next)
 		d.next = int(d.next) + 1
 		old.x = c.x
@@ -122,11 +122,17 @@ static func migrate(wd: WorldData) -> void:
 		Game.state.erase("land")
 	for t in d.towns:
 		_fill(t)
-		if int(t.get("x", -1)) < 0:
-			var B2: Dictionary = wd.baronies[int(t.get("barony", wd.start_barony))]
-			var c2 := find_spot(wd, Vector2i(int(B2.x), int(B2.y)))
+		# v0.33: землі — на вільній ділянці королівства, а не впритул до міста
+		if int(t.get("x", -1)) < 0 or (int(t.get("spot_v", 0)) < 2 and near_city(wd, Vector2i(int(t.x), int(t.y)))):
+			var B2: Dictionary = wd.baronies[clampi(int(t.get("barony", wd.start_barony)), 0, wd.baronies.size() - 1)]
+			t.x = -999
+			t.y = -999
+			var c2 := realm_spot(wd, int(B2.owner), Vector2i(int(B2.x), int(B2.y)))
 			t.x = c2.x
 			t.y = c2.y
+			t.erase("_mix")
+		t.spot_v = 2
+	home()
 
 
 static func _fill(t: Dictionary) -> void:
@@ -145,8 +151,12 @@ static func _fill(t: Dictionary) -> void:
 
 # ---------------------------------------------------------------- мапа
 
-## Найближча вільна суходільна клітинка: не ближче 3 від поселень, підземель і своїх земель.
-static func find_spot(wd: WorldData, near: Vector2i, min_r := 3, max_r := 12) -> Vector2i:
+## Скільки клітинок мінімум від міст і замків до власних земель і дому (щоб стояли окремо, а не впритул).
+const CITY_GAP := 6
+
+
+## Найближча вільна суходільна клітинка біля near: не ближче CITY_GAP до міст і 3 до підземель і своїх земель.
+static func find_spot(wd: WorldData, near: Vector2i, min_r := 3, max_r := 16) -> Vector2i:
 	for r in range(min_r, max_r + 1):
 		var best := Vector2i(-1, -1)
 		var bd := 1e9
@@ -155,7 +165,7 @@ static func find_spot(wd: WorldData, near: Vector2i, min_r := 3, max_r := 12) ->
 				if maxi(absi(dx), absi(dy)) != r:
 					continue
 				var c := near + Vector2i(dx, dy)
-				if spot_ok(wd, c):
+				if spot_ok(wd, c) and _same_land(wd, near, c):
 					var dd := Vector2(dx, dy).length()
 					if dd < bd:
 						bd = dd
@@ -165,14 +175,56 @@ static func find_spot(wd: WorldData, near: Vector2i, min_r := 3, max_r := 12) ->
 	return near
 
 
+## Вільна ділянка в королівстві realm: подалі від міст (≥ CITY_GAP), на тому ж острові, що й near,
+## переважно рівнини чи ліс. Шукає кільцями від 7 до 40 клітинок і бере найкращу з першого кільця, де щось знайшлося.
+static func realm_spot(wd: WorldData, realm: int, near: Vector2i, exclude := Vector2i(-99, -99)) -> Vector2i:
+	for r in range(7, 41, 3):
+		var best := Vector2i(-1, -1)
+		var bs := -1e9
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var m := maxi(absi(dx), absi(dy))
+				if m < r - 2 or m > r:
+					continue
+				var c := near + Vector2i(dx, dy)
+				if not spot_ok(wd, c) or not _same_land(wd, near, c):
+					continue
+				var hb := wd.barony_at(c)
+				if realm >= 0 and (hb.is_empty() or int(hb.owner) != realm):
+					continue
+				if exclude.x >= 0 and Vector2(c - exclude).length() < 5.0:
+					continue
+				var t := wd.terrain_at(c)
+				var sc := 0.0
+				if t == Defs.T.PLAINS:
+					sc += 3.0
+				elif t == Defs.T.FOREST or t == Defs.T.HILLS:
+					sc += 2.0
+				sc -= Vector2(dx, dy).length() * 0.05
+				sc += float((c.x * 7 + c.y * 13) % 5) * 0.1  # трохи різноманіття
+				if sc > bs:
+					bs = sc
+					best = c
+		if best.x >= 0:
+			return best
+	return find_spot(wd, near)
+
+
+static func _same_land(wd: WorldData, a: Vector2i, b: Vector2i) -> bool:
+	if wd.comp.size() == 0 or not wd.in_bounds(a) or not wd.in_bounds(b):
+		return true
+	var ca: int = wd.comp[a.y * Defs.W + a.x]
+	return ca < 0 or ca == wd.comp[b.y * Defs.W + b.x]
+
+
 static func spot_ok(wd: WorldData, c: Vector2i) -> bool:
 	if not wd.in_bounds(c) or not wd.walkable(c):
 		return false
 	var t := wd.terrain_at(c)
-	if t in [Defs.T.PEAK, Defs.T.ASH, Defs.T.BEACH]:
+	if t in [Defs.T.PEAK, Defs.T.ASH, Defs.T.BEACH, Defs.T.SWAMP]:
 		return false
 	for b in wd.baronies:
-		if absi(int(b.x) - c.x) < 3 and absi(int(b.y) - c.y) < 3:
+		if absi(int(b.x) - c.x) < CITY_GAP and absi(int(b.y) - c.y) < CITY_GAP:
 			return false
 	for dg in wd.dungeons:
 		if absi(int(dg.x) - c.x) < 3 and absi(int(dg.y) - c.y) < 3:
@@ -180,7 +232,54 @@ static func spot_ok(wd: WorldData, c: Vector2i) -> bool:
 	for o in st().towns:
 		if absi(int(o.x) - c.x) < 4 and absi(int(o.y) - c.y) < 4:
 			return false
+	var h = Game.state.get("house")
+	if h is Dictionary and h.has("x") and absi(int(h.x) - c.x) < 4 and absi(int(h.y) - c.y) < 4:
+		return false
 	return true
+
+
+static func near_city(wd: WorldData, c: Vector2i) -> bool:
+	for b in wd.baronies:
+		if absi(int(b.x) - c.x) < CITY_GAP and absi(int(b.y) - c.y) < CITY_GAP:
+			return true
+	return false
+
+
+# ---------------------------------------------------------------- дім на мапі (v0.33)
+
+## Дім героя стоїть окремо на мапі (раніше був будинком у місті). Старі сейви переїжджають самі.
+static func home() -> Dictionary:
+	var h = Game.state.get("house")
+	if not (h is Dictionary) or h.is_empty():
+		return {}
+	if (not h.has("x") or int(h.get("spot_v", 0)) < 2) and Game.world != null:
+		var wd: WorldData = Game.world
+		var B: Dictionary = wd.baronies[clampi(int(h.get("barony", wd.start_barony)), 0, wd.baronies.size() - 1)]
+		h.erase("x")
+		var c := realm_spot(wd, int(B.owner), Vector2i(int(B.x), int(B.y)))
+		h.x = c.x
+		h.y = c.y
+		h.spot_v = 2
+	return h
+
+
+static func home_cell() -> Vector2i:
+	var h := home()
+	if h.is_empty() or not h.has("x"):
+		return Vector2i(-1, -1)
+	return Vector2i(int(h.x), int(h.y))
+
+
+static func home_pseudo(wd: WorldData) -> Dictionary:
+	var h := home()
+	var host: Dictionary = wd.baronies[clampi(int(h.get("barony", 0)), 0, wd.baronies.size() - 1)]
+	return {"id": 800000 + int(host.id), "own_home": true, "name": "Мій дім", "owner": int(host.owner), "realm": int(host.get("realm", host.owner)),
+		"type": "village", "x": int(h.x), "y": int(h.y), "cell": int(h.y) * Defs.W + int(h.x), "dev": 1, "fort": 1, "danger": 1, "adj": []}
+
+
+static func home_near(c: Vector2, r := 1.6) -> bool:
+	var hc := home_cell()
+	return hc.x >= 0 and Vector2(float(hc.x) + 0.5, float(hc.y) + 0.5).distance_to(c) < r
 
 
 ## «Псевдо-баронство» для сцени поселення (Town очікує словник баронства).
@@ -233,7 +332,8 @@ static func cap_towns() -> int:
 
 
 ## Заснувати поселення біля клітинки near. host — баронство, на землях якого воно стоїть (сюзерен).
-static func found(wd: WorldData, near: Vector2i, free := false) -> String:
+## from_city = true — землі від корони біля міста near: шукаємо вільну ділянку в його королівстві.
+static func found(wd: WorldData, near: Vector2i, free := false, from_city := false) -> String:
 	var d := st()
 	var p := Player.ensure(Game.state)
 	if d.towns.size() >= cap_towns():
@@ -241,9 +341,14 @@ static func found(wd: WorldData, near: Vector2i, free := false) -> String:
 	var cost: int = FOUND_COST[mini(d.towns.size(), FOUND_COST.size() - 1)] if not d.towns.is_empty() else int(Estate.LAND_TIERS[0].cost)
 	if not free and int(p.gold) < cost:
 		return "Для нового поселення треба %d 💰 (закладини, колодязь і перша корова)." % cost
-	var c := find_spot(wd, near)
+	var c: Vector2i
+	if from_city:
+		var cb := wd.barony_at(near)
+		c = realm_spot(wd, int(cb.owner) if not cb.is_empty() else -1, near)
+	else:
+		c = find_spot(wd, near)
 	if not spot_ok(wd, c):
-		return "Поруч немає вільної землі — відійди від міст і підземель."
+		return "Поруч немає вільної землі — відійди від міст (≥%d клітинок) і підземель." % CITY_GAP
 	var host := wd.barony_at(c)
 	if host.is_empty():
 		host = _nearest_barony(wd, c)
@@ -262,7 +367,7 @@ static func found(wd: WorldData, near: Vector2i, free := false) -> String:
 		nm = "Хутір №%d" % (d.towns.size() + 1)
 	var t := {"id": int(d.next), "name": nm, "x": c.x, "y": c.y, "barony": int(host.id), "tier": 0, "pop": 6, "food": 40,
 		"wood": 12, "stone": 0, "ore": 0, "gold": 0, "incoming": 0, "cool": -1, "bld": [], "tax": 1, "happy": 60, "focus": "none",
-		"garrison": 0, "founded": int(Game.state.get("day_ticked", 0))}
+		"garrison": 0, "founded": int(Game.state.get("day_ticked", 0)), "spot_v": 2}
 	d.next = int(d.next) + 1
 	d.towns.append(t)
 	d.cur = int(t.id)

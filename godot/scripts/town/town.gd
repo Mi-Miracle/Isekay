@@ -147,8 +147,6 @@ func _layout() -> void:
 		names.push_front("Ратуша")
 	if b.type == "mine":
 		names.append("Шахта")
-	if int(Estate.house().get("barony", -1)) == int(b.id):
-		names.push_front("Мій дім")
 	if not names.has("Гавань") and Travel.is_harbor(world.wd, b):
 		names.append("Гавань")
 	if not names.has("Маєтки") and b.type in ["town", "city", "capital", "port"]:
@@ -581,7 +579,7 @@ func _update_near() -> void:
 		"npc":
 			txt = "E — поговорити" + ((" з %s" % _near.n.h.name) if _near.n.hero else "")
 		"gate":
-			if mode == "town" or (mode == "land" and b.has("own")):
+			if mode == "town" or (mode == "land" and b.has("own")) or (mode == "home" and b.has("own_home")):
 				txt = "E — вийти з поселення"
 			elif mode == "interior":
 				txt = "E — вийти на подвір'я"

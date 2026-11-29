@@ -786,7 +786,7 @@ func _on_town_done() -> void:
 	if town != null and town.mode != "town":
 		back = town.b
 		back_mode = "home" if town.mode == "interior" else ("land" if town.mode == "manor" else "")
-		if town.mode == "land" and back.has("own"):
+		if (town.mode == "land" and back.has("own")) or (town.mode == "home" and back.has("own_home")):
 			back = {}
 	town.queue_free()
 	town = null
@@ -1426,6 +1426,11 @@ func _update_near() -> void:
 			best = d
 			_near = dg
 			_near_kind = "d"
+	if Domain.home_near(hc, best):
+		var hh := Domain.home_cell()
+		best = hc.distance_to(Vector2(hh) + Vector2(0.5, 0.5))
+		_near = Domain.home()
+		_near_kind = "h"
 	var own := Domain.town_near(hc, best)
 	if not own.is_empty():
 		best = hc.distance_to(Vector2(float(own.x) + 0.5, float(own.y) + 0.5))
@@ -1452,6 +1457,8 @@ func _update_near() -> void:
 		hud.set_prompt("E — увійти: %s (%s)" % [_near.name, Defs.SETTLEMENT[_near.type].name])
 	elif _near_kind == "d":
 		hud.set_prompt("E — оглянути: %s (рів. %d)" % [_near.name, _near.level])
+	elif _near_kind == "h":
+		hud.set_prompt("E — додому 🏠 (%s)" % Estate.HOUSE_LEVELS[int(Estate.house().get("lvl", 0))].name)
 	elif _near_kind == "s":
 		hud.set_prompt("E — увійти: 🏰 %s «%s» (твої землі · 👥 %d)" % [Estate.LAND_TIERS[int(_near.tier)].name, _near.name, int(_near.pop)])
 	elif _near_kind == "band":
@@ -1498,6 +1505,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						enter_town(_near)
 				elif _near_kind == "d":
 					hud.open_dungeon(_near)
+				elif _near_kind == "h":
+					enter_place(Domain.home_pseudo(wd), "home")
 				elif _near_kind == "s":
 					enter_own(_near)
 				elif _near_kind == "band":
@@ -2777,7 +2786,7 @@ func _selftest_v29(tree: SceneTree, pl: Dictionary) -> void:
 	var had_house := not Estate.house().is_empty()
 	if not had_house:
 		Game.state.house = {"barony": int(tb.id), "lvl": 2, "annex": ["workshop", "lab"], "plots": [], "stash": [], "slept": -1}
-	var hb: Dictionary = wd.baronies[int(Estate.house().barony)]
+	var hb: Dictionary = Domain.home_pseudo(wd)
 	enter_place(hb, "home")
 	await tree.create_timer(0.8).timeout
 	var home_ok: bool = town != null and town.mode == "home" and town.buildings.size() >= 3
@@ -2857,7 +2866,7 @@ func _selftest_v30(tree: SceneTree, pl: Dictionary) -> void:
 	var had_house := not Estate.house().is_empty()
 	if not had_house:
 		Game.state.house = {"barony": int(tb.id), "lvl": 3, "annex": ["library", "workshop", "lab"], "plots": [{"crop": "wheat", "day": 0}, {"crop": "pumpkin", "day": 0}], "stash": [], "slept": -1}
-	var hb: Dictionary = wd.baronies[int(Estate.house().barony)]
+	var hb: Dictionary = Domain.home_pseudo(wd)
 	enter_place(hb, "interior")
 	await tree.create_timer(0.8).timeout
 	var int_ok: bool = town != null and town.mode == "interior" and town.buildings.any(func(x): return x.name == "Ліжко")
@@ -2969,6 +2978,27 @@ func _selftest_v32(tree: SceneTree, pl: Dictionary) -> void:
 	Selftest.shot(self, "32e_worldmap_zoom")
 	hud.close_overlay()
 	Army.st().troops = {}
+	# v0.33: землі й дім — окремо від міст, на вільній ділянці королівства
+	var oh = Game.state.get("house")
+	Game.state.house = {"barony": int(tb.id), "lvl": 1, "annex": [], "plots": [], "stash": [], "slept": -1}
+	var hc := Domain.home_cell()
+	var apart := hc.x >= 0 and not Domain.near_city(wd, hc) and int(wd.barony_at(hc).get("owner", -1)) == int(tb.owner)
+	for T in Domain.towns():
+		if Domain.near_city(wd, Vector2i(int(T.x), int(T.y))):
+			apart = false
+	enter_place(Domain.home_pseudo(wd), "home")
+	await tree.create_timer(0.6).timeout
+	var home_map: bool = town != null and town.mode == "home" and town.b.has("own_home")
+	Selftest.shot(town if town != null else self, "33a_home_apart")
+	if town != null:
+		town.leave()
+	await tree.create_timer(0.3).timeout
+	var back_map: bool = town == null
+	if oh is Dictionary:
+		Game.state.house = oh
+	else:
+		Game.state.erase("house")
+	Selftest.step("v33_apart", apart and home_map and back_map, "дім %s, далеко від міст: %s · дім як локація: %s · вихід на мапу: %s" % [hc, apart, home_map, back_map])
 	Selftest.step("v32_domain", spawn_ok and garden_ok and on_map and land_big and manor_ok and titles_ok and army_ok and zoomed,
 		"появу вдома вільно: %s · город прохідний: %s · поселення на мапі: %s · землі великі: %s · садиба: %s · титул %s, баронств %d, герцогств %d · загін: %s / %s · мапа наближена: %s" % [spawn_ok, garden_ok, on_map, land_big, manor_names, Domain.title_name(), Domain.st().baronies.size(), Domain.st().duchies.size(), se, cmd, zoomed])
 

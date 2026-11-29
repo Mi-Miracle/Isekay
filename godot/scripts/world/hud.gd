@@ -875,10 +875,9 @@ class MiniMarks extends Control:
 		var t := Time.get_ticks_msec() / 1000.0
 		for T in Domain.towns():
 			draw_circle(Vector2(float(T.x) + 0.5, float(T.y) + 0.5) * k, 3.5, Color("#e05a9a"))
-		var h := Estate.house()
-		if not h.is_empty():
-			var HB: Dictionary = hud.world.wd.baronies[int(h.barony)]
-			draw_rect(Rect2(Vector2(HB.x, HB.y) * k - Vector2(3, 3), Vector2(6, 6)), Color("#ff8fc8"))
+		var hh := Domain.home_cell()
+		if hh.x >= 0:
+			draw_rect(Rect2(Vector2(hh) * k - Vector2(3, 3), Vector2(6, 6)), Color("#ff8fc8"))
 		draw_circle(hc * k, 5 + sin(t * 4.0), Color(1, 0.45, 0.75, 0.5))
 		draw_circle(hc * k, 3, Color.WHITE)
 
@@ -1054,10 +1053,9 @@ class WorldMapView extends Control:
 					_layout()
 
 	func _home_cell():
-		var h := Estate.house()
-		if not h.is_empty():
-			var B: Dictionary = hud.world.wd.baronies[int(h.barony)]
-			return Vector2(B.x + 0.5, B.y + 0.5)
+		var hh := Domain.home_cell()
+		if hh.x >= 0:
+			return Vector2(hh) + Vector2(0.5, 0.5)
 		var ts := Domain.towns()
 		if not ts.is_empty():
 			return Vector2(float(ts[0].x) + 0.5, float(ts[0].y) + 0.5)
@@ -1107,10 +1105,9 @@ class WorldMapView extends Control:
 			_marks.draw_arc(gp, 9 + 2 * sin(t * 5.0), 0, TAU, 24, Color("#ffe27a"), 2.5)
 		# v0.32: дім, власні поселення й загони
 		var own: Array = []
-		var h := Estate.house()
-		if not h.is_empty():
-			var HB: Dictionary = wd.baronies[int(h.barony)]
-			own.append([Vector2(HB.x + 0.5, HB.y + 0.5), "🏠 Мій дім", Color("#ff8fc8")])
+		var hh := Domain.home_cell()
+		if hh.x >= 0:
+			own.append([Vector2(hh) + Vector2(0.5, 0.5), "🏠 Мій дім", Color("#ff8fc8")])
 		for T in Domain.towns():
 			own.append([Vector2(float(T.x) + 0.5, float(T.y) + 0.5), "🏰 %s" % T.name, Color("#ffc4e1")])
 		for o in own:
@@ -2693,16 +2690,18 @@ func open_estate_agent(b: Dictionary) -> void:
 	_info(v, "Агент у капелюсі з пір'ям: «Будинок мрії! Вид на площу, сусіди майже не співають уночі.»", 17, Color("#ffd6ec"))
 	if h.is_empty():
 		var H0: Dictionary = Estate.HOUSE_LEVELS[0]
-		_info(v, "%s у %s — %d 💰. %s" % [H0.name, b.name, int(H0.cost), H0.desc])
+		_info(v, "%s у королівстві %s — %d 💰. %s Дім стоїть окремо на тихій вільній ділянці (не в місті) — його буде видно на мапі 🏠." % [H0.name, world.wd.realms[int(b.owner)].name, int(H0.cost), H0.desc])
 		_info(v, "Вдома: сон відновлює сили, город, скриня, прибудови (бібліотека, майстерня, лабораторія…).", 16, Color(1, 1, 1, 0.7))
 		var r := _row(v)
 		_small_btn(r, "🏠 Купити дім тут", func():
 			if not _err(Estate.buy_house(b)):
-				toast("🏠 Вітаємо з новосіллям у %s! Тепер тут є «Мій дім»." % b.name, Game.C_GOLD, 5.0)
+				var hc := Domain.home_cell()
+				world.reveal_cells([hc.y * Defs.W + hc.x], 255)
+				toast("🏠 Вітаємо з новосіллям! Твій дім — на мапі 🏠 (M → H). Підійди й натисни E." , Game.C_GOLD, 6.0)
 				close_overlay())
 	else:
 		var hb: Dictionary = world.wd.baronies[int(h.barony)]
-		_info(v, "Твій дім — у %s (%s). Ним керують на місці або клавішею H." % [hb.name, Estate.HOUSE_LEVELS[int(h.lvl)].name])
+		_info(v, "Твій дім (%s) стоїть окремо неподалік %s — на мапі 🏠. Огляд — клавіша H." % [Estate.HOUSE_LEVELS[int(h.lvl)].name, hb.name])
 	var c := _button(v, "Вийти", close_overlay)
 	_show_overlay(pv[0], 0.35)
 	c.grab_focus.call_deferred()
@@ -2718,7 +2717,7 @@ func open_house(b: Dictionary) -> void:
 	var p := Player.ensure(Game.state)
 	var HL: Dictionary = Estate.HOUSE_LEVELS[int(h.lvl)]
 	var hb: Dictionary = world.wd.baronies[int(h.barony)]
-	var pv := _vbox_panel("🏠 %s у %s" % [HL.name, hb.name], 940)
+	var pv := _vbox_panel("🏠 %s неподалік %s" % [HL.name, hb.name], 940)
 	var v: VBoxContainer = pv[1]
 	_info(v, HL.desc, 16, Color("#ffd6ec"))
 	_info(v, "💰 %d · Трави: %s · Ремесла: %s" % [int(p.gold), _herbs_text(p), _prof_text()], 16, Game.C_GOLD)
