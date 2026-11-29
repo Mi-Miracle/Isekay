@@ -1632,6 +1632,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v40":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v40(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v39":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v39(tree, Player.ensure(Game.state))
@@ -1770,7 +1775,7 @@ func _selftest() -> void:
 	await tree.create_timer(0.6).timeout
 	Selftest.shot(self, "04f_house")
 	hud.close_overlay()
-	Guild.state().points = 90
+	Guild.state().points = Guild.RANK_POINTS[2]
 	var e2 := Estate.buy_land(tb)
 	Estate.build_land("farm")
 	Estate.build_land("sawmill")
@@ -1995,6 +2000,7 @@ func _selftest() -> void:
 	await _selftest_v37(tree, pl2)
 	await _selftest_v38(tree, pl2)
 	await _selftest_v39(tree, pl2)
+	await _selftest_v40(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2292,7 +2298,7 @@ func _selftest() -> void:
 	Bonds.st().gender = "f"
 	pl.lvl = maxi(int(pl.lvl), 10)
 	var cand_f := Bonds.candidates("arrive", "capital")
-	Guild.state().points = maxi(int(Guild.state().points), 90)
+	Guild.state().points = maxi(int(Guild.state().points), Guild.RANK_POINTS[2])
 	# v0.39: героїні — лише супутники (і Бульк)
 	var ariel_err := Bonds.join("ariel") if Bonds.meet("ariel", false) == "" else "?"
 	Bonds.meet("bulk", true)
@@ -3907,3 +3913,50 @@ func _selftest_v39(tree: SceneTree, pl: Dictionary) -> void:
 	hud.close_overlay()
 	if not had_ship:
 		Travel.st().erase("ship")
+
+
+
+## v0.40: квести гільдії за рангами (на F — збір), довший ріст, складніші бої, гумор.
+func _selftest_v40(tree: SceneTree, pl: Dictionary) -> void:
+	var g := Guild.state()
+	var pts0 := int(g.points)
+	var keep_active: Array = g.active.duplicate(true)
+	g.registered = true
+	g.points = 0
+	g.active = []
+	g.boards = {}
+	var hb: Dictionary = wd.baronies[wd.start_barony]
+	var bf: Array = Guild.board(wd, hb)
+	var gathers := bf.filter(func(q): return q.type == "gather" and Guild.can_take(q)).size()
+	var f_clear := bf.filter(func(q): return q.type == "clear" and Guild.can_take(q)).size()
+	# здати збір трав
+	var q: Dictionary = bf.filter(func(x): return x.type == "gather")[0]
+	Guild.accept(q)
+	var parts := str(q.target).split(":")
+	match parts[0]:
+		"herb":
+			Estate.herbs(pl)[parts[1]] = int(Estate.herbs(pl).get(parts[1], 0)) + int(q.need)
+		"fish":
+			if not (pl.get("fish") is Dictionary):
+				pl.fish = {}
+			pl.fish[parts[1]] = int(pl.fish.get(parts[1], 0)) + int(q.need)
+		"ore":
+			pl.ore[parts[1]] = int(pl.ore.get(parts[1], 0)) + int(q.need)
+	var rdy := Guild.ready(g.active[0])
+	var have0 := Guild.have_of(q)
+	var txt := Guild.turn_in(0)
+	var turn_ok := rdy and txt != "" and Guild.have_of(q) == have0 - int(q.need)
+	var slow_ok := Guild.RANK_POINTS[1] >= 100 and Guild.rank_i(g) == 0
+	var mig := Guild._migrate_points(80) == Guild.RANK_POINTS[2]
+	var hard_ok := Difficulty.mul("hp") >= 1.6 * float(Difficulty.cur().hp) - 0.01
+	g.points = 0
+	g.boards = {}
+	hud.open_guild(hb)
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "40a_guild_f_rank")
+	hud.close_overlay()
+	g.points = maxi(pts0, Guild.RANK_POINTS[2])
+	g.active = keep_active
+	g.boards = {}
+	Selftest.step("v40_guild_ranks_hard", gathers >= 3 and f_clear == 0 and turn_ok and slow_ok and mig and hard_ok,
+		"F-збір %d, F-зачисток %d · здано «%s» · ранги %s · міграція 80 → %d · складність hp ×%.2f" % [gathers, f_clear, txt, str(Guild.RANK_POINTS), Guild._migrate_points(80), Difficulty.mul("hp")])

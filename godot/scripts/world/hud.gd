@@ -1952,7 +1952,7 @@ func open_guild(b: Dictionary) -> void:
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 10)
 			v.add_child(row)
-			var have := int(Player.ensure(Game.state).ore.get(q.target, 0)) if q.type == "ore" else int(q.have)
+			var have := Guild.have_of(q)
 			var l := Game.make_label("%s (%d/%d) — %d 💰, %d досв." % [q.name, mini(have, int(q.need)), int(q.need), int(q.gold), int(q.xp)], 17, Color("#7dff9a") if Guild.ready(q) else Color.WHITE, 3)
 			l.custom_minimum_size.x = 720
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1964,6 +1964,7 @@ func open_guild(b: Dictionary) -> void:
 				if Guild.ready(q):
 					var txt := Guild.turn_in(i)
 					toast("📋 %s: %s" % [q.name, txt], Game.C_GOLD, 6.0)
+					toast("🧾 Реєстраторка: «%s»" % Guild.QUIPS.pick_random(), Color("#ffd6ec"), 5.0)
 					Audio.sfx("quest")
 				else:
 					g.active.remove_at(i)
