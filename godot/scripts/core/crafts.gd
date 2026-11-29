@@ -29,6 +29,11 @@ const MEALS := {
 	"perch_pie": {"name": "Пиріг з окунем", "icon": "🥧", "lvl": 2, "need": {"fish:perch": 2, "herb:starroot": 1}, "fx": {"mp": 0.15, "cdr": 0.05}, "desc": "+15% мани, навички швидші на 5%."},
 	"sushi": {"name": "Суші «Ісекай»", "icon": "🍣", "lvl": 5, "need": {"fish:salmon": 2, "herb:healroot": 1}, "fx": {"crit": 0.06, "xp": 0.1}, "desc": "+6% криту і +10% досвіду. Вантажівка-кун схвалює."},
 	"moon_tea": {"name": "Місячний чай", "icon": "🍵", "lvl": 6, "need": {"herb:moonflower": 1, "herb:starroot": 1}, "fx": {"regen": 0.006, "def": 0.08}, "desc": "Повільне лікування в бою і +8% захисту."},
+	"hero_bread": {"name": "Хліб героя", "icon": "🍞", "lvl": 1, "need": {"herb:wheat": 3}, "fx": {"hp": 0.08}, "desc": "+8% ❤. Простий, теплий, надійний."},
+	"lumi_borscht": {"name": "Борщ Люмі", "icon": "🥣", "lvl": 2, "need": {"herb:beet": 2, "herb:onion": 1, "herb:garlic": 1}, "fx": {"hp": 0.12, "atk": 0.06}, "desc": "+12% ❤, +6% атаки. Люмі каже, що це її рецепт. Це рецепт твоєї бабусі."},
+	"pumpkin_dumplings": {"name": "Вареники з гарбузом", "icon": "🥟", "lvl": 3, "need": {"herb:pumpkin": 1, "herb:wheat": 2}, "fx": {"def": 0.1, "xp": 0.05}, "desc": "+10% захисту, +5% досвіду. Ліплені з любов'ю."},
+	"berry_pie": {"name": "Ягідний пиріг", "icon": "🥧", "lvl": 4, "need": {"herb:berry": 3, "herb:wheat": 2}, "fx": {"crit": 0.05, "dodge": 0.04}, "desc": "+5% криту, +4% ухилення. Ягоди-веселки роблять тебе спритним."},
+	"mint_tea": {"name": "Морозний чай", "icon": "🧊", "lvl": 4, "need": {"herb:frostmint": 1, "herb:berry": 1}, "fx": {"cdr": 0.08, "mp": 0.1}, "desc": "Навички на 8% швидші, +10% мани."},
 	"golden_feast": {"name": "Золотий бенкет", "icon": "🍱", "lvl": 8, "need": {"fish:goldfish": 1, "herb:moonflower": 1, "herb:healroot": 2}, "fx": {"hp": 0.15, "atk": 0.12, "def": 0.1, "xp": 0.15}, "desc": "Усього потроху. Люмі просить доїсти."},
 }
 

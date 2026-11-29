@@ -828,8 +828,12 @@ func open_dungeon(d: Dictionary) -> void:
 	v.add_child(h)
 	var b := _button(h, "⚔️ Увійти", func(): world.enter_dungeon(world.dungeon_info(d)))
 	_button(h, "Не сьогодні", close_overlay)
-	# Глибини: 100 рівнів під зачищеним підземеллям
-	if not d.final and d.type != "hellgate":
+	# Глибини: 100 рівнів — лише у семи Великих підземеллях (і там, де вже є прогрес зі старих версій)
+	var has_dp: bool = p.get("depths", {}).has(str(int(d.id)))
+	if Great.is_great(int(d.id)):
+		var MA := Great.art(int(d.id))
+		_info(v, "%s Велике підземелля! Одне з семи. %s\nНа сотому рівні — міфічний артефакт %s %s: %s" % [Great.of(int(d.id)).icon, Great.of(int(d.id)).rumor, MA.icon, MA.name, MA.desc], 16, Game.C_GOLD)
+	if not d.final and d.type != "hellgate" and (Great.is_great(int(d.id)) or has_dp):
 		var dp: Dictionary = p.get("depths", {}).get(str(int(d.id)), {"best": 0, "max": 0})
 		if p.cleared.has(int(d.id)):
 			_info(v, "🕳️ Під підземеллям — Глибини: 100 рівнів, туман, на кожному Вартовий запечатує сходи, кожен 10-й рівень — бос і контрольна точка. Найглибше: %d · контрольна точка: %d." % [int(dp.max), int(dp.best)], 16, Color("#c9a7ff"))
@@ -1618,6 +1622,28 @@ func open_service(b: Dictionary, name: String) -> void:
 			open_land(b)
 		"Скриня", "Льох":
 			open_stash(b)
+		"Ліжко":
+			world.rest_until_morning()
+			toast(Estate.sleep_home(), Color("#c9e4ff"), 5.0)
+			set_player(Player.short(Player.ensure(Game.state)))
+		"Стіл", "Книжкова шафа":
+			open_house(b)
+		"Камін":
+			var pp := Player.ensure(Game.state)
+			pp.hp = minf(Player.max_hp(pp), float(pp.hp) + Player.max_hp(pp) * 0.25)
+			toast("🔥 Ти грієшся біля каміна. Тепло, затишно, +25% ❤. Десь у Демонії Малдраґору холодно й заздрісно.", Color("#ffd6a0"), 5.0)
+		"Шафа":
+			open_inventory()
+		"Кухонна піч":
+			open_kitchen(b)
+		"Верстак":
+			open_workshop(b)
+		"Алхімічний стіл":
+			open_lab(b)
+		"Колиска":
+			open_family()
+		"Вазон":
+			toast("🪴 Вазон. Ти його поливаєш. Він тебе любить. Мовчки.", Color("#9dffb0"))
 		"Майстерня":
 			open_workshop(b)
 		"Алхімічна лабораторія":
@@ -1668,7 +1694,56 @@ func _simple_panel(title: String, text: String, b: Dictionary) -> void:
 	c.grab_focus.call_deferred()
 
 
+## Реєстрація в гільдії: анкета, магічний кристал статусу, картка авантюриста.
+func open_guild_register(b: Dictionary) -> void:
+	var p := Player.ensure(Game.state)
+	var pv := _vbox_panel("📋 Реєстрація авантюриста", 980)
+	var v: VBoxContainer = pv[1]
+	_info(v, "Реєстраторка в окулярах дістає товстезну книгу: «Новенький? Заповнюємо анкету. Ім'я, клас, і поклади руку на кристал — він покаже твій статус. Внесок — %d 💰. Ні, знижки для переродженців немає.»" % Guild.REG_FEE, 17, Color("#ffd6ec"))
+	var row := _row(v)
+	_info(row, "Ім'я в картці:", 17).custom_minimum_size.x = 200
+	var le := LineEdit.new()
+	le.text = str(Game.state.get("hero_name", "Герой"))
+	le.custom_minimum_size = Vector2(360, 40)
+	le.max_length = 24
+	row.add_child(le)
+	var C := Player.cls(p)
+	var res := Label.new()
+	var box := VBoxContainer.new()
+	v.add_child(box)
+	var go := _button(v, "✋ Покласти руку на кристал (−%d 💰)" % Guild.REG_FEE, func(): pass)
+	go.pressed.connect(func():
+		var err := Guild.register(le.text.strip_edges() if le.text.strip_edges() != "" else str(Game.state.get("hero_name", "Герой")))
+		if err != "":
+			toast(err, Color("#ffb3b3"))
+			return
+		Audio.sfx("magic")
+		go.queue_free()
+		for c in box.get_children():
+			c.queue_free()
+		var card: Dictionary = Guild.state().card
+		var mana := int(Player.max_mp(p))
+		var jokes := {"god_goblin": "Божественність: ПОМИЛКА 404. Гоблінськість: 100%", "truck": "Удача з вантажівками: SSS", "lumi": "Улюблениця богині: так (кристал почервонів)", "jack": "Майстер на всі руки (і на жодну конкретно)"}
+		var extra := ""
+		for k in jokes:
+			if p.get(k, false) or str(p.get("bless", "")) == k:
+				extra = "\n✨ " + jokes[k]
+		var tag: String = ["Кристал засвітився рожевим. Реєстраторка присвиснула.", "Кристал тріснув. «Нічого, у нас їх багато», — бреше реєстраторка.", "Кристал показав «≈ норм». Найчесніший кристал у світі.", "Кристал заграв фанфари. Він так робить раз на сто років. Або коли п'яний."].pick_random()
+		_info(box, "🔮 %s" % tag, 17, Color("#c9a7ff"))
+		_info(box, "🪪 КАРТКА АВАНТЮРИСТА № %d\nІм'я: %s · Клас: %s %s · Раса: %s · Рівень: %d\n❤ %d · ✦ %d · ⚔ %d · 🛡 %d · Ранг: F — Новачок%s" % [int(card.no), card.name, C.icon, C.name, Origin.RACES.get(str(p.get("race", "human")), {}).get("name", "людина"), int(p.lvl), int(Player.max_hp(p)), mana, int(Player.atk(p)), int(Player.def(p)), extra], 18, Game.C_GOLD)
+		_info(box, "Реєстраторка: «Вітаю в гільдії! Завдання — на дошці, ранг росте від очок. І не вмирай, будь ласка: папери на поховання ще довші.»", 16, Color("#ffd6ec"))
+		Saga.note("guild_reg")
+		var nb := _button(box, "До дошки завдань 📋", func(): open_guild(b))
+		nb.grab_focus())
+	_button(v, "Пізніше", func(): _back(b))
+	_show_overlay(pv[0], 0.4)
+	go.grab_focus.call_deferred()
+
+
 func open_guild(b: Dictionary) -> void:
+	if not Guild.registered():
+		open_guild_register(b)
+		return
 	var g := Guild.state()
 	var wd: WorldData = world.wd
 	var pv := _vbox_panel("Гільдія авантюристів", 1000)
@@ -1762,6 +1837,10 @@ func _rumors(b: Dictionary) -> Array:
 	if not wars.is_empty():
 		var w: Dictionary = wars.pick_random()
 		out.append("«Чув? Іде «%s». %s проти %s. Ціни на мечі злетіли.»" % [w.name, pol.rname(int(w.leader_a)), pol.rname(int(w.leader_d))])
+	# про Великі підземелля пліткують завжди
+	var gr := Great.rumor(wd, pol, b, p)
+	if gr != "":
+		out.push_front(gr)
 	var heroes: Array = pol.P.heroes.filter(func(h): return h.alive)
 	if not heroes.is_empty():
 		var h: Dictionary = heroes.pick_random()
@@ -3690,7 +3769,7 @@ func open_cheats() -> void:
 	_small_btn(r2, "🎒 Ресурси для професій", func():
 		for o in Player.ORES:
 			Player.add_ore(p, o, 10)
-		for h in ["healroot", "starroot", "fireleaf", "moonflower"]:
+		for h in Estate.CROPS:
 			Estate.herbs(p)[h] = int(Estate.herbs(p).get(h, 0)) + 10
 		for f in Crafts.FISH:
 			Crafts.bag(p, "fish")[f] = int(Crafts.bag(p, "fish").get(f, 0)) + 3

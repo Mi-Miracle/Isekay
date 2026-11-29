@@ -25,7 +25,31 @@ static func state() -> Dictionary:
 	var g: Dictionary = Game.state.guild
 	g.points = int(g.points)
 	g.done = int(g.done)
+	# старі збереження: хто вже щось робив у гільдії — вважається зареєстрованим
+	if not g.has("registered"):
+		g.registered = int(g.points) > 0 or int(g.done) > 0 or not (g.active as Array).is_empty()
 	return g
+
+
+const REG_FEE := 20
+
+
+static func registered() -> bool:
+	return bool(state().get("registered", false))
+
+
+## Реєстрація авантюриста: внесок, картка з номером. Повертає помилку або "".
+static func register(card_name: String) -> String:
+	var g := state()
+	var p := Player.ensure(Game.state)
+	if registered():
+		return "Ти вже зареєстрований(а)."
+	if int(p.gold) < REG_FEE:
+		return "Реєстраційний внесок — %d 💰. Реєстраторка співчутливо киває." % REG_FEE
+	p.gold = int(p.gold) - REG_FEE
+	g.registered = true
+	g.card = {"name": card_name, "no": 1000 + randi() % 9000, "day": Game.day_of(float(Game.state.get("minutes", 0.0)))}
+	return ""
 
 
 static func rank_i(g: Dictionary) -> int:
@@ -156,6 +180,8 @@ static func is_active(q: Dictionary) -> bool:
 
 
 static func accept(q: Dictionary) -> bool:
+	if not registered():
+		return false
 	var g := state()
 	if g.active.size() >= MAX_ACTIVE or is_active(q) or not can_take(q):
 		return false

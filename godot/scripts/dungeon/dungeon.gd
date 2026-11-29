@@ -210,14 +210,18 @@ func _load_floor(n: int) -> void:
 func _make_enemy(sp: Dictionary) -> Dictionary:
 	var M: Dictionary = DungeonGen.MONSTERS[sp.kind]
 	var lvl: int = sp.lvl
+	# v0.30: монстри підтягуються до рівня героя (частка — від складності), щоб старі підземелля не ставали прогулянкою
+	var hl := int(p.lvl)
+	if hl > lvl and info.kind != "depths":
+		lvl += int(round((hl - lvl) * Difficulty.mul("scale")))
 	var boss: bool = sp.boss
 	var amb: Dictionary = info.get("ambush", {})
 	var guard: bool = sp.get("guard", false)
-	var hp: float = M.hp * (1.0 + 0.22 * (lvl - 1)) * ((float(amb.get("boss_hp", 9.0)) if boss else (3.5 if guard else 1.0))) * Difficulty.mul("hp")
+	var hp: float = M.hp * (1.0 + 0.3 * (lvl - 1)) * ((float(amb.get("boss_hp", 9.0)) if boss else (3.5 if guard else 1.0))) * Difficulty.mul("hp")
 	var e := {
 		"kind": sp.kind, "name": sp.get("name", M.name), "lvl": lvl, "boss": boss,
 		"pos": (Vector2(sp.pos) + Vector2(0.5, 0.5)) * TILE, "vel": Vector2.ZERO, "hp": hp, "max": hp,
-		"atk": M.atk * (1.0 + 0.16 * (lvl - 1)) * (1.5 if boss else 1.0) * Difficulty.mul("atk"), "speed": float(M.speed) * (0.85 if boss else 1.0),
+		"atk": M.atk * (1.0 + 0.2 * (lvl - 1)) * (1.5 if boss else 1.0) * Difficulty.mul("atk"), "speed": float(M.speed) * (0.85 if boss else 1.0),
 		"ai": M.ai, "size": float(M.size) * ((float(amb.get("boss_size", 2.0))) if boss else (1.45 if guard else 1.0)), "guard": guard, "xp": int(M.xp * (1.0 + 0.25 * (lvl - 1)) * ((3 if not amb.is_empty() else 8) if boss else (4 if guard else 1))),
 		"state": "idle", "t": 0.0, "aggro": false, "flash": 0.0, "face": 1.0, "target": Vector2.ZERO, "phase": 1, "burst": 4.0,
 		"seed": randf() * 10.0,
@@ -613,7 +617,19 @@ func interact() -> void:
 			if c.potion:
 				p.potions = int(p.potions) + 1
 				txt += " +🧪"
-			if randf() < 0.4:
+			if c.get("boss", false):
+				# скриня боса: 2–3 добрі речі (рідкісні й вище), зілля, ефір, іноді рюкзак
+				var n_it := 2 + (1 if randf() < 0.5 else 0)
+				for k in n_it:
+					var rar := clampi(Items.roll_rarity(0.25) + 1, 2, 4)
+					drops.append({"pos": (Vector2(c.pos) + Vector2(-0.5 + k, 1.3)) * TILE, "kind": "item", "item": Items.make(str(p.cls), maxi(int(info.level), int(p.lvl)) + 1, rar)})
+				if randf() < 0.15:
+					drops.append({"pos": (Vector2(c.pos) + Vector2(0.5, 2.2)) * TILE, "kind": "item", "item": Items.backpack(mini(4, 1 + int(info.level) / 10), int(p.lvl))})
+				p.potions = int(p.potions) + 1
+				p.ethers = int(p.ethers) + 1
+				txt += " 🧪 💧 · скарб боса!"
+				Audio.sfx("levelup", -4.0)
+			elif randf() < 0.4:
 				drops.append({"pos": (Vector2(c.pos) + Vector2(0.5, 1.2)) * TILE, "kind": "item", "item": Items.make(str(p.cls), int(info.level) + floor_i - 1, Items.roll_rarity(0.05))})
 			_float_text((Vector2(c.pos) + Vector2(0.5, 0)) * TILE, txt, Game.C_GOLD)
 			map_layer.queue_redraw()
@@ -798,7 +814,8 @@ func _hurt_hero(dmg: float) -> void:
 		invuln = 0.3
 		_float_text(hero.position + Vector2(0, -44), "ухилення!", Color("#c9f0ff"))
 		return
-	var real := maxf(1.0, (dmg - Player.def(p) * 0.5) * (1.0 - Origin.mul(p, "guard")))
+	# захист зрізає шкоду, але не до нуля: щонайменше 25% удару проходить завжди
+	var real := maxf(1.0, maxf(dmg * 0.25, dmg - Player.def(p) * 0.5) * (1.0 - Origin.mul(p, "guard")))
 	p.hp = float(p.hp) - real
 	invuln = 0.55
 	hurt_flash = 0.18
@@ -1060,6 +1077,14 @@ func _on_boss_dead() -> void:
 		if first:
 			Player.add_xp(p, 12 * floor_i)
 		map_layer.queue_redraw()
+		if floor_i >= 100 and Great.is_great(int(info.id)):
+			var MA := Great.art(int(info.id))
+			if Artifacts.give(p, str(MA.id)):
+				Audio.sfx("levelup", 2.0)
+				_say("🏆 ДНО «%s»! Міфічний артефакт: %s %s — %s" % [Great.of(int(info.id)).name, MA.icon, MA.name, MA.desc], 8.0)
+				if hud != null:
+					hud.world.pol.log_event(int(hud.world.pol.P.day), "🏆 %s дійшов(ла) до дна «%s» і здобув(ла) %s %s! Барди вже складають баладу." % [Game.state.get("hero_name", "Герой"), Great.of(int(info.id)).name, MA.icon, MA.name], "info", [])
+				return
 		if floor_i >= 100:
 			_say("🏆 ДНО ГЛИБИН! Ти пройшов усі 100 рівнів. Люмі непритомніє від гордості. +%d 💰" % bonus, 6.0)
 		else:
@@ -1079,7 +1104,16 @@ func _on_boss_dead() -> void:
 		p.gold = int(p.gold) + bonus
 		stats.gold += bonus
 		Player.add_xp(p, 40 * int(info.level))
-	_say("🏆 Підземелля зачищено! %s Вихід — там, де заходив (E)." % ("Бонус за перше проходження!" if first else ""), 5.0)
+	# скриня зі скарбом боса — поруч із місцем, де він упав
+	var bt: Vector2i = _tile_of(boss_ref.pos) if boss_ref != null else L.far
+	var cpos: Vector2i = bt
+	for o in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1)]:
+		if _floor_at(bt + o):
+			cpos = bt + o
+			break
+	L.chests.append({"pos": cpos, "open": false, "gold": (80 if first else 30) * maxi(1, int(info.level)), "potion": true, "boss": true})
+	map_layer.queue_redraw()
+	_say("🏆 Підземелля зачищено! %s З боса випала скриня зі скарбом (E). Вихід — там, де заходив." % ("Бонус за перше проходження!" if first else ""), 5.0)
 
 
 # ---------------------------------------------------------------- mining
@@ -1563,7 +1597,12 @@ class MapLayer extends Node2D:
 		for c in L.chests:
 			var cp: Vector2 = Vector2(c.pos) * T + Vector2(T * 0.15, T * 0.3)
 			var sz := Vector2(T * 0.7, T * 0.5)
-			draw_rect(Rect2(cp, sz), Color("#8a5a2b") if not c.open else Color("#4a3320"))
+			if c.get("boss", false):
+				sz *= 1.35
+				cp -= Vector2(T * 0.12, T * 0.12)
+				if not c.open:
+					draw_circle(cp + sz * 0.5, T * 0.9, Color(1, 0.85, 0.3, 0.25))
+			draw_rect(Rect2(cp, sz), (Color("#c9962e") if c.get("boss", false) else Color("#8a5a2b")) if not c.open else Color("#4a3320"))
 			draw_rect(Rect2(cp, Vector2(sz.x, sz.y * 0.35)), Color("#a8743a") if not c.open else Color("#2a1d12"))
 			draw_rect(Rect2(cp + Vector2(sz.x * 0.42, sz.y * 0.25), Vector2(sz.x * 0.16, sz.y * 0.3)), Color("#ffd36e"))
 

@@ -49,7 +49,7 @@ func _draw() -> void:
 		var p := Vector2(d.x + 0.5, d.y + 0.5) * cell
 		if not vr.has_point(p):
 			continue
-		if not show_small and not d.final and not Saga.is_shard(int(d.id)):
+		if not show_small and not d.final and not Saga.is_shard(int(d.id)) and not d.has("great"):
 			draw_circle(p, cell * 0.35 * k, Color(0.55, 0.2, 0.6, 0.9))
 			continue
 		_draw_dungeon(p, d, k)
@@ -179,6 +179,12 @@ func _draw_dungeon(p: Vector2, d: Dictionary, k: float) -> void:
 		glow = Color(1, 0.1, 0.1)
 	var t := Time.get_ticks_msec() / 1000.0
 	draw_circle(p + Vector2(0, u * 0.1), u * (0.12 + 0.03 * sin(t * 4.0 + d.id)), glow)
+	# Велике підземелля: вир і золотий підпис
+	if d.has("great"):
+		var G: Dictionary = Great.LIST[int(d.great)]
+		for kk in 3:
+			draw_arc(p + Vector2(0, u * 0.1), u * (0.45 + kk * 0.22), t * (1.5 + kk) + kk, t * (1.5 + kk) + kk + 4.2, 20, Color(0.75, 0.5, 1.0, 0.8 - kk * 0.2), maxf(1.5, u * 0.07), true)
+		labels.append([p + Vector2(0, u * 1.3), "%s %s · 100 рівнів" % [G.icon, G.name], 14, Color("#e8c8ff"), false])
 	# Осколок Печаті (сюжет)
 	if Saga.is_shard(int(d.id)) and not Saga.st().got.any(func(x): return int(x) == int(d.id)):
 		var gc := Color("#ffd36e")

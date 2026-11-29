@@ -83,6 +83,7 @@ func _generate(seed_v: int) -> void:
 func _on_generated(data: WorldData) -> void:
 	_thread.wait_to_finish()
 	wd = data
+	Great.apply(wd)
 	Game.world = wd
 	pol = Politics.new(wd)
 	if Game.state.has("politics") and Game.state.politics is Dictionary:
@@ -752,21 +753,28 @@ func enter_place(b: Dictionary, m: String) -> void:
 	set_process(false)
 	hud.set_town_mode(true)
 	get_tree().root.add_child(town)
-	if m == "home":
+	if m == "interior":
+		hud.banner("🏠 Удома", "Ліжко — спати, піч — готувати, скриня — речі, стіл — керувати домом. Камін гріє.")
+	elif m == "home":
 		hud.banner("🏠 " + Estate.HOUSE_LEVELS[int(Estate.house().lvl)].name, "Вдома! Дім — спати й керувати, прибудови — ремесла, город — грядки.")
-	else:
+	elif m == "land":
 		var L := Estate.land()
 		hud.banner("🏰 %s «%s»" % [Estate.LAND_TIERS[int(L.tier)].name, L.name], "Жителів: %d. Садиба — казна, будівництво й поселенці." % int(L.pop))
 
 
 func _on_town_done() -> void:
 	var back: Dictionary = {}
+	var back_mode := ""
 	if town != null and town.mode != "town":
 		back = town.b
+		back_mode = "home" if town.mode == "interior" else ""
 	town.queue_free()
 	town = null
 	if not back.is_empty():
-		enter_town.call_deferred(back)
+		if back_mode != "":
+			enter_place.call_deferred(back, back_mode)
+		else:
+			enter_town.call_deferred(back)
 		return
 	visible = true
 	_lab_cl.visible = true
@@ -1563,6 +1571,14 @@ func _selftest() -> void:
 		town.hero.position = (Vector2(gb.door) + Vector2(0.5, 0.8)) * Town.TILE
 	await tree.create_timer(0.6).timeout
 	Selftest.shot(town, "04c_town_door")
+	# v0.30: спершу реєстрація в гільдії
+	Player.ensure(Game.state).gold = int(Player.ensure(Game.state).gold) + 100
+	hud.open_guild(tb)
+	await tree.create_timer(0.5).timeout
+	var reg_was := Guild.registered()
+	var greg_err := Guild.register(str(Game.state.get("hero_name", "Герой")))
+	Selftest.shot(self, "04c2_guild_register")
+	Selftest.step("v30_guild_register", not reg_was and greg_err == "" and Guild.registered() and int(Guild.state().card.no) >= 1000, "картка № %d, помилка «%s»" % [int(Guild.state().get("card", {}).get("no", 0)), greg_err])
 	hud.open_guild(tb)
 	await tree.create_timer(0.6).timeout
 	var brd := Guild.board(wd, tb)
@@ -1823,6 +1839,7 @@ func _selftest() -> void:
 	hud.close_overlay()
 	await _selftest_v28(tree, pl2)
 	await _selftest_v29(tree, pl2)
+	await _selftest_v30(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2784,3 +2801,46 @@ func _selftest_v29(tree: SceneTree, pl: Dictionary) -> void:
 	hud.close_overlay()
 	Selftest.step("v29_world", fam_n > 0 and kids_n > 0 and Saga.CHAPTERS.size() >= 50 and types_ok,
 		"подружжя у %d правителів, дітей %d · за 200 днів: шлюбів %d, народжень %d · розділів сюжету %d · підказки для всіх цілей: %s" % [fam_n, kids_n, wed, births, Saga.CHAPTERS.size(), types_ok])
+
+
+## v0.30: аватар «Бога», сім Великих підземель, городина, інтер'єр дому, нове місто.
+func _selftest_v30(tree: SceneTree, pl: Dictionary) -> void:
+	var god_prev := Origin.hero_art(true, true, "god", true)
+	var god_real := Origin.hero_art(true, true, "god")
+	var gids := Great.ids()
+	var tb: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Таверна"))[0]
+	var rum := Great.rumor(wd, pol, tb, pl)
+	var arts_ok := true
+	for did in gids:
+		arts_ok = arts_ok and not Great.art(int(did)).is_empty() and wd.dungeons[int(did)].has("great")
+	var crops_ok: bool = Estate.CROPS.has("wheat") and not Estate.CROPS.moonflower.get("wild", false) and Crafts.MEALS.has("lumi_borscht")
+	# інтер'єр дому
+	var had_house := not Estate.house().is_empty()
+	if not had_house:
+		Game.state.house = {"barony": int(tb.id), "lvl": 3, "annex": ["library", "workshop", "lab"], "plots": [{"crop": "wheat", "day": 0}, {"crop": "pumpkin", "day": 0}], "stash": [], "slept": -1}
+	var hb: Dictionary = wd.baronies[int(Estate.house().barony)]
+	enter_place(hb, "interior")
+	await tree.create_timer(0.8).timeout
+	var int_ok: bool = town != null and town.mode == "interior" and town.buildings.any(func(x): return x.name == "Ліжко")
+	Selftest.shot(town if town != null else self, "30a_house_interior")
+	enter_place(hb, "home")
+	await tree.create_timer(0.8).timeout
+	Selftest.shot(town if town != null else self, "30b_home_yard")
+	var big: Array = wd.baronies.filter(func(b): return b.type == "capital")
+	enter_place(big[0] if not big.is_empty() else hb, "town")
+	await tree.create_timer(0.8).timeout
+	var town_ok: bool = town != null and town.walled and town.props.size() > 4
+	Selftest.shot(town if town != null else self, "30c_capital")
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+		visible = true
+		_lab_cl.visible = true
+		set_process(true)
+		hud.set_town_mode(false)
+		cam.make_current()
+	if not had_house:
+		Game.state.erase("house")
+	Selftest.step("v30_content", god_prev.contains("god_") and god_real.contains("goblin") and gids.size() == 7 and rum != "" and arts_ok and crops_ok and int_ok and town_ok,
+		"аватар бога: %s → %s · Великих підземель %d · плітка: «%s» · городина: %s · інтер'єр: %s · столиця з мурами: %s" % [god_prev.get_file(), god_real.get_file(), gids.size(), rum, crops_ok, int_ok, town_ok])

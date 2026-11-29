@@ -46,6 +46,8 @@ const ICONS := {
 	"Дім": "🏠", "Город": "🌱", "Скриня": "🧰", "Кухня": "🍳", "Бібліотека": "📚", "Майстерня": "🔨", "Алхімічна лабораторія": "⚗️",
 	"Оранжерея": "🌱", "Льох": "🛢️", "Садиба": "🏰", "Ферма": "🌾", "Лісопильня": "🪵", "Каменоломня": "🪨", "Корчма": "🍺",
 	"Торжок": "💰", "Каплиця Люмі": "⛪", "Казарма": "🛡️",
+	"Ліжко": "🛏️", "Камін": "🔥", "Шафа": "🚪", "Кухонна піч": "🍳", "Стіл": "📜", "Книжкова шафа": "📚", "Верстак": "🔨",
+	"Алхімічний стіл": "⚗️", "Колиска": "👶", "Вазон": "🪴",
 }
 
 var world
@@ -71,6 +73,10 @@ var realm_col := Color.WHITE
 var mode := "town"
 var fields: Array = []         # Rect2i — грядки (дім) або лани (землі)
 var huts: Array = []           # Rect2i — хати поселенців (без входу)
+var walled := false            # кам'яні мури по краю (міста, столиці, фортеці)
+var props: Array = []          # [вид, Vector2 px] — ліхтарі, лавки, бочки, ящики, клумби, вози
+var chimneys: Array = []       # позиції димарів (заповнює MapLayer, дим малює AnimLayer)
+var anim_layer: Node2D
 
 
 func setup(w, barony: Dictionary, m := "town") -> void:
@@ -86,6 +92,14 @@ func setup(w, barony: Dictionary, m := "town") -> void:
 		H = 18 + lvl * 2
 		realm_col = Color("#e05a9a")
 		_layout_home()
+		_make_props()
+		return
+	if mode == "interior":
+		var lvl2 := int(Estate.house().get("lvl", 0))
+		W = 14 + lvl2 * 2
+		H = 11 + mini(lvl2, 2)
+		realm_col = Color("#c04a7a")
+		_layout_interior()
 		return
 	if mode == "land":
 		var tier := int(Estate.land().get("tier", 0))
@@ -93,6 +107,7 @@ func setup(w, barony: Dictionary, m := "town") -> void:
 		H = 22 + tier * 3
 		realm_col = Color("#c9a26a")
 		_layout_land()
+		_make_props()
 		return
 	match b.type:
 		"village":
@@ -107,7 +122,9 @@ func setup(w, barony: Dictionary, m := "town") -> void:
 		_:
 			W = 34
 			H = 24
+	walled = b.type in ["city", "capital", "fortress"]
 	_layout()
+	_make_props()
 
 
 func _layout() -> void:
@@ -284,6 +301,78 @@ func _layout_land() -> void:
 		npcs.append(_make_npc(rng, false, {}))
 
 
+## Кімната дому: меблі вздовж стін; кожна — «будівля» з точкою взаємодії перед нею.
+func _layout_interior() -> void:
+	var h := Estate.house()
+	var an: Array = h.get("annex", [])
+	gate = Vector2i(W / 2, H - 1)
+	plaza = Rect2i(W / 2 - 1, H / 2 + 1, 2, 1)
+	var add := func(name: String, r: Rect2i) -> void:
+		buildings.append({"name": name, "rect": r, "door": Vector2i(r.position.x + r.size.x / 2, r.end.y), "wall": Color.WHITE})
+	add.call("Ліжко", Rect2i(1, 3, 3, 3))
+	add.call("Камін", Rect2i(W / 2 - 1, 1, 3, 2))
+	add.call("Шафа", Rect2i(4, 2, 2, 2))
+	add.call("Скриня", Rect2i(W - 3, 3, 2, 1))
+	add.call("Кухонна піч", Rect2i(W - 3, 6, 2, 2))
+	add.call("Стіл", Rect2i(W / 2, H / 2 - 1, 3, 2))
+	if an.has("library"):
+		add.call("Книжкова шафа", Rect2i(W / 2 - 4, 1, 2, 2))
+	if an.has("workshop"):
+		add.call("Верстак", Rect2i(1, H - 4, 3, 2))
+	if an.has("lab"):
+		add.call("Алхімічний стіл", Rect2i(W - 4, H - 4, 3, 2))
+	if not Family.st().kids.is_empty():
+		add.call("Колиска", Rect2i(4, 6, 2, 1))
+	add.call("Вазон", Rect2i(W / 2 + 3, 1, 1, 2))
+	var rng := Rng.new((int(b.id) * 31 + 3) & Rng.M32)
+	var fam := Family.st()
+	if not fam.spouse.is_empty():
+		var sp := _make_npc(rng, false, {})
+		sp.name = str(fam.spouse.name)
+		sp.female = bool(fam.spouse.get("female", true))
+		sp.family = true
+		npcs.append(sp)
+	for k in fam.kids:
+		var kd := _make_npc(rng, false, {})
+		kd.kid = true
+		kd.family = true
+		npcs.append(kd)
+
+
+## Реквізит: ліхтарі вздовж дороги й на площі, лавки, клумби, бочки й ящики біля будівель, вози.
+func _make_props() -> void:
+	var rng := Rng.new((int(b.id) * 4517 + mode.length()) & Rng.M32)
+	var T := TILE
+	var mx := W / 2.0
+	if mode == "town" or mode == "land":
+		for c in [plaza.position + Vector2i(-1, -1), Vector2i(plaza.end.x + 1, plaza.position.y - 1), Vector2i(plaza.position.x - 1, plaza.end.y + 1), plaza.end + Vector2i(1, 1)]:
+			props.append(["lamp", (Vector2(c) + Vector2(0.5, 0.9)) * T])
+		var y := plaza.end.y + 3
+		while y < H - 1:
+			props.append(["lamp", Vector2((mx - 2.0) * T, (y + 0.9) * T)])
+			props.append(["lamp", Vector2((mx + 2.0) * T, (y + 0.9) * T)])
+			y += 4
+		props.append(["bench", (Vector2(plaza.position.x + 1, plaza.position.y) + Vector2(0, -0.6)) * T])
+		props.append(["bench", (Vector2(plaza.end.x - 1, plaza.end.y) + Vector2(0, 1.4)) * T])
+		props.append(["flowers", (Vector2(plaza.position.x - 1.5, plaza.get_center().y + 0.5)) * T])
+		props.append(["flowers", (Vector2(plaza.end.x + 1.5, plaza.get_center().y + 0.5)) * T])
+	for bd in buildings:
+		if bd.get("field", false):
+			continue
+		var r: Rect2i = bd.rect
+		if rng.chance(0.55):
+			props.append(["barrel" if rng.chance(0.5) else "crate", (Vector2(r.end.x, r.end.y) + Vector2(0.4, 0.2)) * T])
+		if rng.chance(0.4):
+			props.append(["flowers", (Vector2(r.position.x + 1.2, r.end.y + 0.8)) * T])
+	if mode == "town" and rng.chance(0.7):
+		props.append(["cart", (Vector2(mx + 3.5, H - 3.0)) * T])
+	if mode == "land":
+		for i in 3:
+			props.append(["cart" if i == 0 else "crate", (Vector2(rng.rangei(2, W - 3), rng.rangei(H / 2, H - 2)) + Vector2(0.5, 0.9)) * T])
+	# не ставимо реквізит на будівлі й дорогу до брами
+	props = props.filter(func(pp): return _walkable_tile(Vector2i(pp[1] / T - Vector2(0, 0.5))) and absf(pp[1].x / T - mx) > 1.2 or pp[0] == "lamp")
+
+
 func _make_npc(rng: Rng, hero_npc: bool, h: Dictionary) -> Dictionary:
 	var pos := Vector2(plaza.position + Vector2i(rng.rangei(0, plaza.size.x - 1), rng.rangei(0, plaza.size.y - 1))) * TILE + Vector2(16, 16)
 	return {"pos": pos, "target": pos, "t": rng.rangef(0, 3), "hair": [Color("#3b2a1a"), Color("#e8c26a"), Color("#c0392b"), Color("#222"), Color("#9b6bd1"), Color("#f2f2f2")][rng.rangei(0, 5)],
@@ -295,6 +384,9 @@ func _ready() -> void:
 	map_layer = MapLayer.new()
 	map_layer.t = self
 	add_child(map_layer)
+	anim_layer = AnimLayer.new()
+	anim_layer.t = self
+	add_child(anim_layer)
 	ent_layer = EntLayer.new()
 	ent_layer.t = self
 	add_child(ent_layer)
@@ -430,7 +522,7 @@ func _update_near() -> void:
 		"npc":
 			txt = "E — поговорити" + ((" з %s" % _near.n.h.name) if _near.n.hero else "")
 		"gate":
-			txt = "E — вийти з поселення" if mode == "town" else "E — повернутися в %s" % b.name
+			txt = "E — вийти з поселення" if mode == "town" else ("E — вийти на подвір'я" if mode == "interior" else "E — повернутися в %s" % b.name)
 	world.hud.set_prompt(txt)
 	map_layer.highlight = _near.b.name if _near.get("kind", "") == "building" else ""
 
@@ -486,6 +578,9 @@ func interact() -> void:
 			if mode == "town" and _near.b.name in ["Мій дім", "Мої землі"]:
 				world.enter_place.call_deferred(b, "home" if _near.b.name == "Мій дім" else "land")
 				return
+			if mode == "home" and _near.b.name == "Дім":
+				world.enter_place.call_deferred(b, "interior")
+				return
 			world.hud.open_service(b, _near.b.name)
 
 
@@ -506,13 +601,17 @@ func _walkable_tile(t: Vector2i) -> bool:
 	for hr in huts:
 		if hr.has_point(t):
 			return false
+	if mode == "interior" and t.y < 3 and not (t.y == 2 and false):
+		return false
+	if walled and (t.x == 0 or t.x == W - 1 or t.y == 0):
+		return false
 	return true
 
 
 func _free(pos: Vector2) -> bool:
 	var c := Vector2(plaza.get_center()) * TILE
-	if pos.distance_to(c) < TILE * 1.1:
-		return false  # фонтан
+	if mode != "interior" and pos.distance_to(c) < TILE * (1.1 if mode != "home" else 0.75):
+		return false  # фонтан / криниця
 	for o in [Vector2(-HERO_R, -HERO_R * 0.5), Vector2(HERO_R, -HERO_R * 0.5), Vector2(-HERO_R, HERO_R * 0.5), Vector2(HERO_R, HERO_R * 0.5)]:
 		var t := Vector2i(floori((pos.x + o.x) / TILE), floori((pos.y + o.y) / TILE))
 		if not _walkable_tile(t):
@@ -530,10 +629,195 @@ func _slide(pos: Vector2, step: Vector2) -> Vector2:
 	return pos
 
 
-## Земля, площа, дороги, будівлі з вивісками, дерева, фонтан.
+## Земля, дороги, мури, будівлі, дерева, реквізит — статично (перемальовується рідко).
 class MapLayer extends Node2D:
 	var t
-	var highlight := ""
+	var highlight := "":
+		set(v):
+			if v != highlight:
+				highlight = v
+				queue_redraw()
+	var _redraw_t := 0.0
+	var _night := false
+
+	func _process(d: float) -> void:
+		# раз на кілька секунд — щоб вікна засвітились увечері
+		_redraw_t -= d
+		if _redraw_t <= 0.0:
+			_redraw_t = 4.0
+			var h := Game.hour_of(Game.state.minutes)
+			var n := h < 6.0 or h >= 19.0
+			if n != _night:
+				_night = n
+				queue_redraw()
+
+	func _draw() -> void:
+		var T: float = t.TILE
+		var font: Font = Game.ui_font
+		var h := Game.hour_of(Game.state.minutes)
+		_night = h < 6.0 or h >= 19.0
+		t.chimneys.clear()
+		if t.mode == "interior":
+			TownArt.interior(self, t.W, t.H, T, t.buildings, _night, int(Estate.house().get("lvl", 0)))
+			for bd in t.buildings:
+				if highlight == bd.name:
+					var r0 := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
+					draw_rect(r0.grow(3), Color("#ffd36e"), false, 2.0)
+				_tag(bd, T, font)
+			return
+		var base := Color("#7cbf55") if t.mode != "land" else Color("#86b958")
+		TownArt.ground(self, t.W, t.H, T, base, t.mode)
+		# дороги: бруківка в містах, ґрунтові в селах, на подвір'ї й у землях
+		var mx: float = t.W / 2.0
+		var paved: bool = t.mode == "town" and t.b.type in ["city", "capital", "town", "port", "fortress"]
+		var road_r := Rect2((mx - 1.5) * T, t.plaza.end.y * T, 3 * T, (t.H - t.plaza.end.y) * T)
+		var pg: Rect2i = t.plaza.grow(2)
+		var pr2 := Rect2(Vector2(pg.position) * T, Vector2(pg.size) * T)
+		if paved:
+			TownArt.cobble(self, road_r, Color("#a9a196"), 1.0)
+			TownArt.cobble(self, pr2, Color("#b4aca0"), 2.0)
+		else:
+			draw_rect(road_r.grow(3), Color("#b89a6e"))
+			draw_rect(road_r, Color("#c9ae84"))
+			draw_rect(pr2.grow(3), Color("#b89a6e"))
+			draw_rect(pr2, Color("#c9ae84"))
+		for bd in t.buildings:
+			var dp := (Vector2(bd.door) + Vector2(0.5, 0.6)) * T
+			TownArt.dirt_path(self, dp, Vector2(clampf(dp.x, pr2.position.x, pr2.end.x), clampf(dp.y, pr2.position.y, pr2.end.y)), T * 0.7)
+		# площа
+		if t.mode == "town" or t.mode == "land":
+			var pr := Rect2(Vector2(t.plaza.position) * T, Vector2(t.plaza.size) * T)
+			if paved:
+				draw_arc(pr.get_center(), minf(pr.size.x, pr.size.y) * 0.62, 0, TAU, 40, Color("#8a8478"), 3)
+			var fc: Vector2 = Vector2(t.plaza.get_center()) * T
+			draw_circle(fc + Vector2(4, 6), T * 1.25, Color(0, 0, 0, 0.2))
+			draw_circle(fc, T * 1.25, Color("#9a948a"))
+			draw_circle(fc, T * 1.05, Color("#3f86c0"))
+			draw_circle(fc, T * 0.3, Color("#c9c2b4"))
+		elif t.mode == "home":
+			# криниця
+			var fc2: Vector2 = Vector2(t.plaza.get_center()) * T
+			draw_circle(fc2 + Vector2(3, 5), T * 0.75, Color(0, 0, 0, 0.2))
+			draw_circle(fc2, T * 0.75, Color("#8a8478"))
+			draw_circle(fc2, T * 0.5, Color("#2a4a6a"))
+			draw_rect(Rect2(fc2.x - T * 0.8, fc2.y - T * 1.4, 4, T * 1.2), Color("#5a3a22"))
+			draw_rect(Rect2(fc2.x + T * 0.8 - 4, fc2.y - T * 1.4, 4, T * 1.2), Color("#5a3a22"))
+			draw_colored_polygon(PackedVector2Array([fc2 + Vector2(-T, -T * 1.3), fc2 + Vector2(T, -T * 1.3), fc2 + Vector2(0, -T * 1.9)]), Color("#9a4a2a"))
+		# грядки / лани
+		var plots: Array = Estate.house().get("plots", [])
+		var fi := 0
+		for f in t.fields:
+			var crop := "farm" if t.mode == "land" else ""
+			var ripe: bool = t.mode == "land"
+			if t.mode == "home" and fi < plots.size():
+				crop = str(plots[fi].crop)
+				ripe = Estate.ripe(plots[fi])
+			TownArt.field(self, Rect2(Vector2(f.position) * T, Vector2(f.size) * T), T, crop, ripe)
+			fi += 1
+		# огорожі й мури
+		if t.walled:
+			var stone := Color("#9a948a")
+			var gx: float = t.gate.x * T
+			TownArt.wall_h(self, 0, t.W * T, T * 0.9, T, stone)
+			for yy in range(1, t.H):
+				draw_rect(Rect2(0, yy * T - T * 0.1, T * 0.7, T * 1.1), stone)
+				draw_rect(Rect2(t.W * T - T * 0.7, yy * T - T * 0.1, T * 0.7, T * 1.1), stone)
+			TownArt.wall_h(self, 0, gx - T * 1.5, t.H * T, T, stone)
+			TownArt.wall_h(self, gx + T * 2.5, t.W * T, t.H * T, T, stone)
+			for c in [Vector2(T * 0.4, T * 1.2), Vector2(t.W * T - T * 0.4, T * 1.2)]:
+				TownArt.tower(self, c, T, stone, t.realm_col.darkened(0.3))
+		elif t.mode == "home":
+			TownArt.fence_h(self, Vector2(T * 0.5, T * 1.0), Vector2((t.W - 0.5) * T, T * 1.0))
+			TownArt.fence_v(self, Vector2(T * 0.5, T), Vector2(T * 0.5, (t.H - 0.5) * T))
+			TownArt.fence_v(self, Vector2((t.W - 0.5) * T, T), Vector2((t.W - 0.5) * T, (t.H - 0.5) * T))
+			TownArt.fence_h(self, Vector2(T * 0.5, (t.H - 0.2) * T), Vector2((t.gate.x - 1) * T, (t.H - 0.2) * T))
+			TownArt.fence_h(self, Vector2((t.gate.x + 2) * T, (t.H - 0.2) * T), Vector2((t.W - 0.5) * T, (t.H - 0.2) * T))
+		elif t.mode == "land":
+			var tier := int(Estate.land().get("tier", 0))
+			if tier >= 2:
+				var st2 := Color("#9a948a")
+				TownArt.wall_h(self, 0, t.W * T, T * 0.9, T, st2)
+				TownArt.wall_h(self, 0, (t.gate.x - 1.5) * T, t.H * T, T, st2)
+				TownArt.wall_h(self, (t.gate.x + 2.5) * T, t.W * T, t.H * T, T, st2)
+			else:
+				var pal := Color("#8a6a40")
+				for x in range(0, t.W):
+					if absi(x - t.gate.x) > 1:
+						for yy2 in [T * 0.6, t.H * T]:
+							draw_colored_polygon(PackedVector2Array([Vector2(x * T + 2, yy2), Vector2(x * T + T - 2, yy2), Vector2(x * T + T - 2, yy2 - T * 0.7), Vector2(x * T + T * 0.5, yy2 - T * 0.95), Vector2(x * T + 2, yy2 - T * 0.7)]), pal.darkened(0.05 * (x % 3)))
+		# все, що має висоту, — у порядку зверху вниз (дальнє — першим)
+		var items: Array = []
+		for tr in t.trees:
+			items.append([float(tr.y) + 0.9, "tree", tr])
+		for hr in t.huts:
+			items.append([float(hr.end.y), "hut", hr])
+		for bd in t.buildings:
+			if not bd.get("field", false):
+				items.append([float(bd.rect.end.y), "bld", bd])
+		for pp in t.props:
+			items.append([float(pp[1].y) / T, "prop", pp])
+		items.sort_custom(func(x, y): return x[0] < y[0])
+		for it in items:
+			match it[1]:
+				"tree":
+					var tp := (Vector2(it[2]) + Vector2(0.5, 0.8)) * T
+					TownArt.tree(self, tp, T, TownArt.h1(it[2].x, it[2].y), t.mode == "land" and TownArt.h1(it[2].y, it[2].x) > 0.6)
+				"hut":
+					TownArt.hut(self, Rect2(Vector2(it[2].position) * T, Vector2(it[2].size) * T), T, TownArt.h1(it[2].position.x, it[2].position.y))
+				"bld":
+					var bd: Dictionary = it[2]
+					var r := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
+					var style := "wood" if (t.mode == "land" and bd.name != "Садиба") or (t.mode == "town" and t.b.type in ["village", "mine"]) else ""
+					var ch := TownArt.building(self, r, bd.name, T, t.realm_col, bd.wall, _night, style)
+					if ch != Vector2.INF:
+						t.chimneys.append(ch)
+				"prop":
+					var pp: Array = it[2]
+					match str(pp[0]):
+						"lamp":
+							TownArt.lamp_post(self, pp[1])
+						"bench":
+							TownArt.bench(self, pp[1])
+						"barrel":
+							TownArt.barrel(self, pp[1])
+						"crate":
+							TownArt.crate(self, pp[1])
+						"flowers":
+							TownArt.flowerbed(self, Rect2(pp[1] - Vector2(T, T * 0.4), Vector2(T * 2, T * 0.6)), TownArt.h1(pp[1].x, pp[1].y))
+						"cart":
+							draw_rect(Rect2(pp[1] + Vector2(-18, -16), Vector2(36, 12)), Color("#8a5a2e"))
+							draw_circle(pp[1] + Vector2(-12, -2), 6, Color("#4a3020"))
+							draw_circle(pp[1] + Vector2(12, -2), 6, Color("#4a3020"))
+							draw_circle(pp[1] + Vector2(0, -20), 7, Color("#e8c24a"))
+		# вивіски — поверх усього
+		for bd in t.buildings:
+			var r := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
+			var lbl: String = "%s %s" % [ICONS.get(bd.name, "🏠"), bd.name]
+			if bd.get("field", false):
+				var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 14
+				var lp := Vector2(r.position.x + r.size.x * 0.5 - lw / 2, r.position.y - 30)
+				draw_rect(Rect2(lp, Vector2(lw, 23)), Color("#4a3020") if highlight != bd.name else Color("#7a1e5c"))
+				draw_string(font, lp + Vector2(7, 17), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
+			else:
+				TownArt.sign(self, r, lbl, highlight == bd.name, font)
+		var gp: Vector2 = Vector2(t.gate) * T
+		var gl := "Брама" if t.mode == "town" else ("Хвіртка" if t.mode == "home" else "В'їзд")
+		draw_string_outline(font, gp + Vector2(-T * 1.2, -6), gl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 3, Color(0.1, 0.05, 0.1, 0.8))
+		draw_string(font, gp + Vector2(-T * 1.2, -6), gl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 1, 1, 0.95))
+
+	func _tag(bd: Dictionary, T: float, font: Font) -> void:
+		var lbl: String = "%s %s" % [ICONS.get(bd.name, "🪑"), bd.name]
+		var r := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
+		var w := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 10
+		var p := Vector2(r.get_center().x - w / 2, r.position.y - 20)
+		var hl: bool = highlight == bd.name
+		draw_rect(Rect2(p, Vector2(w, 18)), Color(0.15, 0.08, 0.12, 0.85) if not hl else Color("#7a1e5c"))
+		draw_string(font, p + Vector2(5, 14), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+
+
+## Анімоване: вода фонтана, дим із димарів, вогонь у каміні й кузні.
+class AnimLayer extends Node2D:
+	var t
 
 	func _process(_d: float) -> void:
 		queue_redraw()
@@ -541,111 +825,33 @@ class MapLayer extends Node2D:
 	func _draw() -> void:
 		var T: float = t.TILE
 		var tm := Time.get_ticks_msec() / 1000.0
-		for y in t.H:
-			for x in t.W:
-				var h := absf(fmod(sin(x * 12.9898 + y * 78.233) * 43758.5453, 1.0))
-				var c := Color("#7cbf55").lerp(Color("#6aae4a"), h)
-				draw_rect(Rect2(x * T, y * T, T, T), c)
-				if h > 0.9:
-					draw_circle(Vector2(x + 0.3 + h * 0.4, y + 0.5) * T, 2.5, Color("#ffe9a8") if h > 0.96 else Color("#9ad870"))
-		# дороги
-		var road := Color("#cdb38a")
-		var mx: float = t.W / 2
-		draw_rect(Rect2((mx - 1.5) * T, t.plaza.end.y * T, 3 * T, (t.H - t.plaza.end.y) * T), road)
-		var pg: Rect2i = t.plaza.grow(2)
-		draw_rect(Rect2(Vector2(pg.position) * T, Vector2(pg.size) * T), road)
+		if t.mode == "town" or t.mode == "land":
+			var fc: Vector2 = Vector2(t.plaza.get_center()) * T
+			for i in 8:
+				var a := tm * 1.3 + i * TAU / 8
+				draw_circle(fc + Vector2.from_angle(a) * T * (0.55 + 0.1 * sin(tm * 3 + i)), 2.5, Color(1, 1, 1, 0.6))
+			var jet := 0.8 + 0.15 * sin(tm * 6.0)
+			draw_line(fc, fc + Vector2(0, -T * jet), Color(0.8, 0.95, 1, 0.85), 4)
+			draw_circle(fc + Vector2(0, -T * jet), 4, Color(0.9, 0.97, 1, 0.8))
+		for ch in t.chimneys:
+			for k in 4:
+				var ph := fmod(tm * 0.35 + k * 0.25 + ch.x * 0.01, 1.0)
+				var sp: Vector2 = ch + Vector2(sin(tm + k) * 4 + ph * 14, -20 - ph * 48)
+				draw_circle(sp, 4 + ph * 9, Color(0.85, 0.85, 0.9, 0.42 * (1.0 - ph)))
 		for bd in t.buildings:
-			var dp := (Vector2(bd.door) + Vector2(0, 0)) * T
-			draw_rect(Rect2(dp.x - 2, dp.y, T + 4, T * 0.9), road.lightened(0.05))
-		# площа — бруківка
-		var pr := Rect2(Vector2(t.plaza.position) * T, Vector2(t.plaza.size) * T)
-		draw_rect(pr, Color("#b9b2c4"))
-		for y in t.plaza.size.y * 2:
-			for x in t.plaza.size.x * 2:
-				var q := Rect2(pr.position + Vector2(x, y) * T * 0.5, Vector2(T * 0.5, T * 0.5))
-				draw_rect(q, Color("#a8a0b6") if (x + y) % 2 == 0 else Color("#c4bdcf"), false, 1.0)
-		# фонтан
-		var fc: Vector2 = Vector2(t.plaza.get_center()) * T
-		draw_circle(fc, T * 1.2, Color("#8f88a0"))
-		draw_circle(fc, T * 1.0, Color("#4fa3e0"))
-		for i in 6:
-			var a := tm * 1.5 + i * TAU / 6
-			draw_circle(fc + Vector2.from_angle(a) * T * 0.55, 3, Color(1, 1, 1, 0.7))
-		draw_circle(fc, T * 0.28, Color("#c9c2d6"))
-		draw_line(fc, fc + Vector2(0, -T * 0.9), Color(0.8, 0.95, 1, 0.8), 4)
-		# брама
-		var gp: Vector2 = Vector2(t.gate) * T
-		draw_rect(Rect2(gp.x - T * 2, gp.y, T, T), Color("#8a7d6b"))
-		draw_rect(Rect2(gp.x + T * 2, gp.y, T, T), Color("#8a7d6b"))
-		draw_string(Game.ui_font, gp + Vector2(-T * 1.2, -4), "Брама", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 1, 1, 0.9))
-		# дерева
-		for tr in t.trees:
-			var p := (Vector2(tr) + Vector2(0.5, 0.6)) * T
-			draw_circle(p + Vector2(0, 6), T * 0.45, Color(0, 0, 0, 0.18))
-			draw_rect(Rect2(p.x - 3, p.y - 4, 6, 12), Color("#6b4a2b"))
-			draw_circle(p + Vector2(0, -10), T * 0.48, Color("#3f8f3a"))
-			draw_circle(p + Vector2(-6, -14), T * 0.3, Color("#56a84a"))
-		# грядки / лани
-		for f in t.fields:
-			var fr := Rect2(Vector2(f.position) * T, Vector2(f.size) * T)
-			draw_rect(fr, Color("#6b4a2b"))
-			for k in int(f.size.y * 2):
-				draw_line(fr.position + Vector2(2, k * T * 0.5 + 6), fr.position + Vector2(fr.size.x - 2, k * T * 0.5 + 6), Color("#5a3a20"), 2)
-			var crops: bool = t.mode == "land" or not Estate.house().get("plots", []).is_empty()
-			if crops:
-				for k in int(f.size.x * f.size.y):
-					var cp := fr.position + Vector2((k % int(f.size.x)) + 0.5, (k / int(f.size.x)) + 0.5) * T
-					draw_line(cp + Vector2(0, 6), cp + Vector2(0, -4), Color("#4f8a3a"), 2)
-					draw_circle(cp + Vector2(0, -6), 4, Color("#e8c24a") if t.mode == "land" else Color("#7fd06a"))
-		# хати поселенців
-		for hr in t.huts:
-			var r2 := Rect2(Vector2(hr.position) * T, Vector2(hr.size) * T)
-			draw_rect(Rect2(r2.position + Vector2(4, 6), r2.size), Color(0, 0, 0, 0.2))
-			draw_rect(Rect2(r2.position.x, r2.position.y + r2.size.y * 0.4, r2.size.x, r2.size.y * 0.6), Color("#d8c3a0"))
-			draw_colored_polygon(PackedVector2Array([r2.position + Vector2(-4, r2.size.y * 0.45), r2.position + Vector2(r2.size.x * 0.5, -T * 0.3), r2.position + Vector2(r2.size.x + 4, r2.size.y * 0.45)]), Color("#c9a24a"))
-			draw_rect(Rect2(r2.position.x + r2.size.x * 0.4, r2.end.y - T * 0.6, T * 0.5, T * 0.6), Color("#6b4a2b"))
-		# будівлі
-		var font: Font = Game.ui_font
-		for bd in t.buildings:
-			var r := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
-			if bd.get("field", false):
-				var lab: String = "%s %s" % [ICONS.get(bd.name, "🌱"), bd.name]
-				var hl2: bool = highlight == bd.name
-				var lw := font.get_string_size(lab, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 14
-				var lp := Vector2(r.position.x + r.size.x * 0.5 - lw / 2, r.position.y - 26)
-				draw_rect(Rect2(lp, Vector2(lw, 24)), Color("#3b2a1a") if not hl2 else Color("#7a1e5c"))
-				draw_string(font, lp + Vector2(7, 18), lab, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
-				continue
-			draw_rect(Rect2(r.position + Vector2(6, 8), r.size), Color(0, 0, 0, 0.25))
-			var wall_top := r.position.y + r.size.y * 0.42
-			draw_rect(Rect2(r.position.x, wall_top, r.size.x, r.end.y - wall_top), bd.wall)
-			var roof: Color = t.realm_col.darkened(0.15)
-			if bd.name in ["Храм"]:
-				roof = Color("#e8e0ff")
-			elif bd.name in ["Кузня", "Шахта"]:
-				roof = Color("#5a4b44")
-			elif bd.name in ["Таверна"]:
-				roof = Color("#a0522d")
-			elif bd.name in ["Гільдія"]:
-				roof = Color("#2f5aa8")
-			elif bd.name in ["Мій дім", "Мої землі"]:
-				roof = Color("#e05a9a")
-			draw_colored_polygon(PackedVector2Array([r.position + Vector2(-6, r.size.y * 0.46), r.position + Vector2(r.size.x * 0.5, -T * 0.4), r.position + Vector2(r.size.x + 6, r.size.y * 0.46)]), roof)
-			draw_rect(Rect2(r.position.x - 6, r.position.y + r.size.y * 0.4, r.size.x + 12, 6), roof.darkened(0.25))
-			for wx in [0.18, 0.72]:
-				draw_rect(Rect2(r.position.x + r.size.x * wx, wall_top + 10, T * 0.6, T * 0.5), Color("#ffe8a0") if Game.hour_of(Game.state.minutes) < 6 or Game.hour_of(Game.state.minutes) > 19 else Color("#8fc6e8"))
-			var dp := Vector2(bd.door) * T
-			draw_rect(Rect2(dp.x + T * 0.15, dp.y - T * 0.95, T * 0.7, T * 0.95), Color("#6b4a2b"))
-			draw_circle(dp + Vector2(T * 0.7, -T * 0.45), 2.5, Color("#ffd36e"))
-			# вивіска
-			var label: String = "%s %s" % [ICONS.get(bd.name, "🏠"), bd.name]
-			var fs := 16
-			var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 14
-			var sp := Vector2(r.position.x + r.size.x * 0.5 - w / 2, wall_top - 6)
-			var hl: bool = highlight == bd.name
-			draw_rect(Rect2(sp, Vector2(w, 24)), Color("#3b2a1a") if not hl else Color("#7a1e5c"))
-			draw_rect(Rect2(sp, Vector2(w, 24)), Color("#ffd36e") if hl else Color("#c9a26a"), false, 2.0)
-			draw_string(font, sp + Vector2(7, 18), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+			if bd.name == "Кузня":
+				var r := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
+				var fp := Vector2(r.end.x + 13, r.end.y - 14)
+				draw_circle(fp, 7 + 2 * sin(tm * 12), Color(1, 0.5, 0.1, 0.7))
+				draw_circle(fp, 4, Color(1, 0.9, 0.4))
+			elif bd.name == "Камін" and t.mode == "interior":
+				var r2 := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
+				var c := Vector2(r2.get_center().x, r2.end.y - 8)
+				for f in 5:
+					var fx := (f - 2) * 6.0
+					var fh := 14 + 8 * sin(tm * 9 + f * 1.7)
+					draw_colored_polygon(PackedVector2Array([c + Vector2(fx - 5, 0), c + Vector2(fx + 5, 0), c + Vector2(fx, -fh)]), Color(1, 0.55 + 0.1 * sin(tm * 7 + f), 0.1, 0.9))
+				draw_circle(c + Vector2(0, -4), 6, Color(1, 0.9, 0.5, 0.9))
 
 
 ## Мешканці, герої й бульбашка з репліками.

@@ -60,9 +60,10 @@ static func female(p: Dictionary) -> bool:
 
 ## Арт героя з урахуванням статі: big = для меню/діалогів.
 ## Арт героя з урахуванням статі й раси: assets/art/races/<раса>_<m|f>[_big].png (генерує tools/gen_races.py).
-static func hero_art(female_: bool, big := false, race_key := "") -> String:
+## preview — екран вибору раси: «Бог» виглядає божественно (сюрприз розкривається після переродження).
+static func hero_art(female_: bool, big := false, race_key := "", preview := false) -> String:
 	if race_key == "god":
-		race_key = "goblin"
+		race_key = "god" if preview else "goblin"
 	if race_key != "" and race_key != "human":
 		var rp := "res://assets/art/races/%s_%s%s.png" % [race_key, "f" if female_ else "m", "_big" if big else ""]
 		if ResourceLoader.exists(rp):

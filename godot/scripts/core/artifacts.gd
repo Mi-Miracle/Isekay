@@ -26,6 +26,9 @@ static func get_art(id: String) -> Dictionary:
 	for a in LIST:
 		if a.id == id:
 			return a
+	for a in Great.ARTS:
+		if a.id == id:
+			return a
 	return {}
 
 

@@ -24,7 +24,14 @@ const CROPS := {
 	"starroot": {"name": "Зоряний корінь", "icon": "✨", "days": 5, "seed": 10, "yield": [1, 3], "lvl": 1, "price": 14},
 	"pumpkin": {"name": "Гарбуз-велетень", "icon": "🎃", "days": 4, "seed": 8, "yield": [1, 2], "lvl": 2, "price": 35},
 	"fireleaf": {"name": "Вогнелист", "icon": "🔥", "days": 6, "seed": 18, "yield": [1, 2], "lvl": 3, "price": 30},
-	"moonflower": {"name": "Місячна квітка", "icon": "🌙", "days": 99, "seed": 0, "yield": [1, 1], "lvl": 99, "price": 45, "wild": true},
+	"moonflower": {"name": "Місячна квітка", "icon": "🌙", "days": 7, "seed": 30, "yield": [1, 2], "lvl": 4, "price": 45},
+	# v0.30: городина для кухні — на грядках росте все, що треба алхімікам і кухарям
+	"wheat": {"name": "Пшениця", "icon": "🌾", "days": 2, "seed": 4, "yield": [3, 5], "lvl": 1, "price": 5},
+	"beet": {"name": "Буряк", "icon": "🟣", "days": 3, "seed": 5, "yield": [2, 4], "lvl": 1, "price": 6},
+	"onion": {"name": "Цибуля", "icon": "🧅", "days": 2, "seed": 4, "yield": [2, 4], "lvl": 1, "price": 5},
+	"garlic": {"name": "Часник", "icon": "🧄", "days": 3, "seed": 6, "yield": [2, 3], "lvl": 2, "price": 8},
+	"berry": {"name": "Ягоди-веселки", "icon": "🍓", "days": 4, "seed": 9, "yield": [2, 4], "lvl": 2, "price": 12},
+	"frostmint": {"name": "Морозна м'ята", "icon": "🌱", "days": 5, "seed": 14, "yield": [1, 3], "lvl": 3, "price": 22},
 }
 
 const RECIPES := {
@@ -32,6 +39,8 @@ const RECIPES := {
 	"ether": {"name": "Ефір", "need": {"starroot": 2}, "give": {"ethers": 1}, "xp": 10, "lvl": 1},
 	"bigpotion": {"name": "Велике зілля ×3", "need": {"healroot": 3, "starroot": 1}, "give": {"potions": 3}, "xp": 14, "lvl": 3},
 	"elixir": {"name": "Еліксир сили (+15% шкоди в наступному підземеллі)", "need": {"fireleaf": 1, "healroot": 1}, "give": {"elixir": 1}, "xp": 18, "lvl": 3},
+	"bigether": {"name": "Ефір ×2 (м'ятний)", "need": {"frostmint": 1, "starroot": 1}, "give": {"ethers": 2}, "xp": 16, "lvl": 3},
+	"moonpotion": {"name": "Місячне зілля ×4", "need": {"moonflower": 1, "healroot": 2, "berry": 1}, "give": {"potions": 4}, "xp": 22, "lvl": 4},
 }
 
 ## Кування: руда → рівень предмета.

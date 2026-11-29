@@ -426,7 +426,7 @@ func _creation() -> Dictionary:
 	var cbtns: Array = []
 	var refresh := func() -> void:
 		var fem: bool = st.gender == "f"
-		preview.texture = load(Origin.hero_art(fem, true, st.race))
+		preview.texture = load(Origin.hero_art(fem, true, st.race, true))
 		gm.button_pressed = not fem
 		gf.button_pressed = fem
 		var R: Dictionary = Origin.RACES[st.race]
