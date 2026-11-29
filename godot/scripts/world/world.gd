@@ -1567,6 +1567,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v34":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v34(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	Selftest.step("world_generated", wd.baronies.size() > 200 and wd.realms.size() > 5, wd.stats())
 	var missing: Array = []
 	for nm in ["swing", "dash", "hit", "crit", "hurt", "kill", "coin", "buy", "levelup", "quest", "click", "open", "error", "door", "chest", "mine", "potion", "magic", "sail", "roar", "stairs", "horse"]:
@@ -1888,6 +1893,7 @@ func _selftest() -> void:
 	await _selftest_v30(tree, pl2)
 	await _selftest_v31(tree, pl2)
 	await _selftest_v32(tree, pl2)
+	await _selftest_v34(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -3058,3 +3064,145 @@ func _selftest_v31(tree: SceneTree, pl: Dictionary) -> void:
 		Game.state.erase("house")
 	Selftest.step("v31_home", migrated and acts_ok and crafts_in and yard_ok and unique and r0 >= 0,
 		"міграція: %s · дії: %s · книга: «%s» · у домі: %s · на подвір'ї: %s · без повторів: %s" % [migrated, acts, book, names, yard, unique])
+
+
+## v0.34: будівлі з рівнями (міграція дублікатів), квартали земель, шахти й ліси, населення (народження, набір),
+## військо від населення, посади з кандидатами, орден, гільдії, герої, двори держав ШІ; мапа володінь і статистика.
+func _selftest_v34(tree: SceneTree, pl: Dictionary) -> void:
+	var tb: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Ринок"))[0]
+	# міграція: ["farm", "farm", "tavern"] → {"farm": 2, "tavern": 1}
+	var mt := {"bld": ["farm", "farm", "tavern"], "pop": 10}
+	Domain._fill(mt)
+	var mig_ok: bool = int(mt.lv.get("farm", 0)) == 2 and int(mt.lv.get("tavern", 0)) == 1 and mt.bld.count("farm") == 1
+	if Domain.towns().is_empty():
+		Domain.found(wd, Vector2i(int(tb.x) + 4, int(tb.y) + 3), true)
+	var d := Domain.st()
+	d.title = maxi(int(d.title), 2)
+	var t0: Dictionary = Domain.towns()[0]
+	Domain.set_cur(int(t0.id))
+	t0.tier = maxi(int(t0.tier), 2)
+	t0.pop = 120
+	t0.food = 400
+	t0.wood = 3000
+	t0.stone = 3000
+	pl.gold = int(pl.gold) + 60000
+	var n0 := Domain.lots_used(t0)
+	var e1 := Estate.build_land("tavern") if Domain.lvl(t0, "tavern") == 0 else ""
+	var lv_t := Domain.lvl(t0, "tavern")
+	var e2 := Estate.build_land("tavern")
+	var up_ok: bool = e1 == "" and e2 == "" and Domain.lvl(t0, "tavern") == lv_t + 1 and Domain.lots_used(t0) <= n0 + 1
+	for k in ["houses", "farm", "sawmill", "quarry", "market", "chapel", "smithy", "barracks", "granary", "walls", "guild_adv", "guild_thief", "guild_trade", "order_hall"]:
+		Domain.set_lvl(t0, k, maxi(Domain.lvl(t0, k), 2))
+	Domain.set_lvl(t0, "mine", 2)
+	Domain.set_lvl(t0, "hunter", 1)
+	Domain.set_lvl(t0, "fishery", 1)
+	# посади: найняти сенешаля й маршала
+	var c0n := Orgs.candidates("steward").size()
+	var h1 := Orgs.hire("steward", 0)
+	var h2 := Orgs.hire("marshal", 0)
+	var court_ok: bool = c0n == 3 and h1 == "" and h2 == "" and Orgs.office_bonus("steward") > 0.0
+	var fo := Orgs.found_order() if Orgs.ensure().order.is_empty() else ""
+	var p0 := int(t0.pop)
+	var births := 0
+	for i in 40:
+		Domain.daily(pol)
+		births += int(t0.st.get("births", 0))
+	for i in 3:
+		Orgs._new_hero("order", 1000 + i)
+	var levy := Domain.levy_cap(t0)
+	var guild_ok: bool = not Orgs.guild("adv").is_empty() and int(Orgs.guild("trade").members) > 3 and Orgs.trade_bonus() > 0.0
+	var ai_ok: bool = pol.P.get("orgs", {}).size() >= 1
+	var pop_ok: bool = births > 0 and t0.has("m") and int(t0.m.get("days", 0)) > 0
+	Selftest.step("v34_domain", mig_ok and up_ok and court_ok and fo == "" and pop_ok and levy > 5 and guild_ok and ai_ok and Orgs.ensure().heroes.size() >= 3,
+		"міграція %s · рівні %s (%s/%s) · двір %s [%s|%s] · орден «%s» · жителів %d → %d, народилось %d · набір %d · гільдії %s · дворів ШІ %d · героїв %d" % [mig_ok, up_ok, e1, e2, court_ok, h1, h2, fo,
+		p0, int(t0.pop), births, levy, guild_ok, pol.P.get("orgs", {}).size(), Orgs.ensure().heroes.size()])
+	# сцени: землі з кварталами, подвір'я, дім усередині
+	enter_own(t0)
+	await tree.create_timer(0.8).timeout
+	var zones_ok: bool = town != null and town.zones.size() == 5 and town.buildings.any(func(x): return x.get("kind", "") == "mine")
+	var uniq := true
+	if town != null:
+		var seen := {}
+		for bd in town.buildings:
+			if seen.has(bd.name):
+				uniq = false
+			seen[bd.name] = true
+	if town != null:
+		town.cam.zoom = Vector2(0.62, 0.62)
+		town.cam.position = Vector2(town.W, town.H) * town.TILE * 0.5
+		town.cam.reset_smoothing()
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(town if town != null else self, "34a_land_zones")
+	if town != null:
+		town.cam.zoom = Vector2(1.2, 1.2)
+		town.cam.position = Vector2(town.W * 0.82, town.H * 0.45) * town.TILE
+		town.cam.reset_smoothing()
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(town if town != null else self, "34b_land_forest_mine")
+	var old_h = Game.state.get("house")
+	Game.state.house = {"barony": int(tb.id), "lvl": 3, "annex": ["coop", "apiary", "training", "kennel", "library"], "plots": [], "stash": [], "slept": -1}
+	enter_place(tb, "home")
+	await tree.create_timer(0.7).timeout
+	var yard_ok: bool = town != null and town._free(town.hero.position) and town.buildings.any(func(x): return x.name == "Город")
+	if town != null:
+		town.cam.zoom = Vector2(0.85, 0.85)
+		town.cam.position = Vector2(town.W, town.H) * town.TILE * 0.5
+		town.cam.reset_smoothing()
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(town if town != null else self, "34c_yard")
+	enter_place(tb, "interior")
+	await tree.create_timer(0.7).timeout
+	var int_ok: bool = town != null and town._free(town.hero.position) and town.walls_in.size() == 4
+	# усі меблі досяжні: від брами можна дійти до дверей кожного
+	var reach := true
+	if town != null:
+		for bd in town.buildings:
+			if not _town_reach(town, Vector2i(town.W / 2, town.H - 2), bd.door):
+				reach = false
+				print("[v34] недосяжно: ", bd.name)
+		town.cam.zoom = Vector2(1.05, 1.05)
+		town.cam.position = Vector2(town.W, town.H) * town.TILE * 0.5
+		town.cam.reset_smoothing()
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(town if town != null else self, "34d_interior")
+	if old_h is Dictionary:
+		Game.state.house = old_h
+	else:
+		Game.state.erase("house")
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+		visible = true
+		_lab_cl.visible = true
+		set_process(true)
+		hud.set_town_mode(false)
+		cam.make_current()
+	hud.open_domain_map()
+	await tree.create_timer(0.6).timeout
+	Selftest.shot(self, "34e_domain_map")
+	for tab in ["stats", "court", "orders", "heroes", "world"]:
+		hud.open_domain(tab)
+		await tree.create_timer(0.4).timeout
+		Selftest.shot(self, "34f_" + tab)
+	hud.open_office({}, "land")
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "34g_office")
+	hud.close_overlay()
+	Selftest.step("v34_scenes", zones_ok and uniq and yard_ok and int_ok and reach, "квартали %s · без дублікатів %s · подвір'я %s · кімнати %s · усе досяжне %s" % [zones_ok, uniq, yard_ok, int_ok, reach])
+
+
+## Пошук шляху по клітинках сцени (для перевірки, що меблі й будівлі досяжні).
+func _town_reach(t: Town, a: Vector2i, b: Vector2i) -> bool:
+	var seen := {a: true}
+	var q: Array = [a]
+	while not q.is_empty():
+		var c: Vector2i = q.pop_front()
+		if c.distance_to(b) <= 1.0:
+			return true
+		for dd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = c + dd
+			if not seen.has(n) and t._walkable_tile(n):
+				seen[n] = true
+				q.append(n)
+	return false

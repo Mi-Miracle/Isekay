@@ -144,9 +144,134 @@ static func _fill(t: Dictionary) -> void:
 	t.cool = int(t.get("cool", -1))
 	if not (t.get("bld") is Array):
 		t.bld = []
+	# v0.34: будівлі з рівнями замість дублікатів — ["farm", "farm"] → {"farm": 2}
+	if not (t.get("lv") is Dictionary):
+		var lv := {}
+		for k in t.bld:
+			lv[str(k)] = int(lv.get(str(k), 0)) + 1
+		t.lv = lv
+	for k in t.lv.keys():
+		t.lv[k] = clampi(int(t.lv[k]), 0, Estate.MAX_LVL)
+		if int(t.lv[k]) <= 0 or not Estate.LAND_BUILD.has(k):
+			t.lv.erase(k)
+	t.bld = t.lv.keys()
+	if not t.lv.has("houses"):
+		t.lv.houses = 1  # перші хати є завжди
+		t.bld = t.lv.keys()
 	if not t.has("focus"):
 		t.focus = "none"
 	t.barony = int(t.get("barony", 0))
+	for k in ["acc_b", "acc_d"]:
+		t[k] = float(t.get(k, 0.0))
+	if not (t.get("m") is Dictionary):
+		t.m = {}
+	if not (t.get("mp") is Dictionary):
+		t.mp = {}
+	if not (t.get("st") is Dictionary):
+		t.st = {}
+
+
+## Рівень будівлі key у поселенні t (0 — немає).
+static func lvl(t: Dictionary, key: String) -> int:
+	if t.is_empty():
+		return 0
+	var lv = t.get("lv")
+	if lv is Dictionary:
+		return int(lv.get(key, 0))
+	return t.get("bld", []).count(key)
+
+
+static func set_lvl(t: Dictionary, key: String, n: int) -> void:
+	if not (t.get("lv") is Dictionary):
+		_fill(t)
+	t.lv[key] = n
+	t.bld = t.lv.keys()
+
+
+## Скільки ділянок ремісничого кварталу зайнято (житло, поля, ліс, копальні й мури — окремо).
+static func lots_used(t: Dictionary) -> int:
+	var n := 0
+	for k in t.get("lv", {}):
+		if Estate.LAND_BUILD.has(k) and str(Estate.LAND_BUILD[k].zone) == "craft":
+			n += 1
+	return n
+
+
+## Скільки людей може жити в поселенні: база рівня + житловий квартал.
+static func cap_of(t: Dictionary) -> int:
+	var T: Dictionary = Estate.LAND_TIERS[clampi(int(t.get("tier", 0)), 0, Estate.LAND_TIERS.size() - 1)]
+	return int(int(T.cap) * 0.6) + lvl(t, "houses") * (12 + 8 * int(t.get("tier", 0)))
+
+
+## Робочі місця всіх будівель.
+static func jobs_of(t: Dictionary) -> int:
+	var n := 0
+	for k in t.get("lv", {}):
+		if Estate.LAND_BUILD.has(k):
+			n += int(Estate.LAND_BUILD[k].get("jobs", 0)) * int(t.lv[k])
+	return n
+
+
+## Працездатні: ~60% жителів (решта — діти й старі), мінус гарнізон.
+static func labour_of(t: Dictionary) -> int:
+	return maxi(0, int(int(t.pop) * 0.6) - int(t.garrison))
+
+
+## Частка заповнених робочих місць (0.25..1): мало людей — будівлі простоюють.
+static func staff_eff(t: Dictionary) -> float:
+	var j := jobs_of(t)
+	if j <= 0:
+		return 1.0
+	return clampf(float(labour_of(t)) / float(j), 0.25, 1.0)
+
+
+## Скільки воїнів може дати поселення: частка населення (казарма, маршал), мури.
+static func levy_cap(t: Dictionary) -> int:
+	var share := 0.06 + 0.02 * lvl(t, "barracks")
+	share *= 1.0 + Orgs.office_bonus("marshal")
+	return int(int(t.pop) * share) + 3 * lvl(t, "walls") + (4 if str(t.get("focus", "")) == "war" else 0)
+
+
+static func store_cap(t: Dictionary, what: String) -> int:
+	var g := lvl(t, "granary")
+	match what:
+		"food":
+			return 200 + 300 * g + 60 * int(t.tier)
+		"ore":
+			return 300 + 200 * g
+	return 150 + 300 * g + 50 * int(t.tier)
+
+
+## Клітинки на мапі світу біля поселення, де стоять його угіддя (поля, ліс, копальні, берег) — для мапи володінь.
+static func site_cells(wd: WorldData, t: Dictionary) -> Dictionary:
+	var out := {}
+	if wd == null:
+		return out
+	var want := {"field": [Defs.T.PLAINS, Defs.T.TUNDRA], "forest": [Defs.T.FOREST, Defs.T.JUNGLE], "mine": [Defs.T.HILLS, Defs.T.MOUNTAIN], "water": [Defs.T.SEA, Defs.T.BEACH]}
+	var c0 := Vector2i(int(t.x), int(t.y))
+	for z in want:
+		var best := Vector2i(-1, -1)
+		var bd := 1e9
+		for dy in range(-5, 6):
+			for dx in range(-5, 6):
+				if dx == 0 and dy == 0:
+					continue
+				var c := c0 + Vector2i(dx, dy)
+				if not wd.in_bounds(c):
+					continue
+				var ok: bool = wd.terrain_at(c) in want[z]
+				if z == "water" and not ok and wd.river.size() > c.y * Defs.W + c.x and wd.river[c.y * Defs.W + c.x] > 0:
+					ok = true
+				if not ok:
+					continue
+				var dd := Vector2(dx, dy).length() + float((c.x * 3 + c.y * 5) % 7) * 0.05
+				# поля — ближче, копальні — куди вийде
+				if dd < bd:
+					bd = dd
+					best = c
+		if best.x >= 0:
+			out[z] = best
+	return out
 
 
 # ---------------------------------------------------------------- мапа
@@ -366,8 +491,9 @@ static func found(wd: WorldData, near: Vector2i, free := false, from_city := fal
 	if nm == "":
 		nm = "Хутір №%d" % (d.towns.size() + 1)
 	var t := {"id": int(d.next), "name": nm, "x": c.x, "y": c.y, "barony": int(host.id), "tier": 0, "pop": 6, "food": 40,
-		"wood": 12, "stone": 0, "ore": 0, "gold": 0, "incoming": 0, "cool": -1, "bld": [], "tax": 1, "happy": 60, "focus": "none",
+		"wood": 12, "stone": 0, "ore": 0, "gold": 0, "incoming": 0, "cool": -1, "bld": [], "lv": {"houses": 1}, "tax": 1, "happy": 60, "focus": "none",
 		"garrison": 0, "founded": int(Game.state.get("day_ticked", 0)), "spot_v": 2}
+	_fill(t)
 	d.next = int(d.next) + 1
 	d.towns.append(t)
 	d.cur = int(t.id)
@@ -598,66 +724,100 @@ static func daily(pol: Politics) -> Array:
 			t.gold = int(t.gold) - g
 			d.treasury = mini(200000, int(d.treasury) + g)
 	news.append_array(bands_day(pol))
+	news.append_array(Orgs.domain_day(pol))
+	news.append_array(Orgs.ai_day(pol))
 	return news
 
 
 static func _town_day(pol: Politics, t: Dictionary) -> Array:
 	var news: Array = []
 	_fill(t)
-	var T: Dictionary = Estate.LAND_TIERS[int(t.tier)]
+	var day := int(pol.P.day)
+	var before := {"food": int(t.food), "wood": int(t.wood), "stone": int(t.stone), "ore": int(t.ore), "gold": int(t.gold), "pop": int(t.pop)}
 	var m := terrain_mix(pol.wd, t)
 	var B := barony_of(t)
 	var focus: String = str(B.get("focus", "none")) if not B.is_empty() and str(t.focus) == "none" else str(t.focus)
 	var tx: Dictionary = TAXES[int(t.tax)]
 	var pop := int(t.pop)
-	var food := 20 + int(_c(t, "farm") * (28 + int(m.plains) * 0.4)) + int(_c(t, "fishery") * (12 + int(m.water) * 1.2)) - pop
+	var cap := cap_of(t)
+	# робочі руки: будівлі без людей працюють гірше; сенешаль підганяє
+	var pm := staff_eff(t) * (1.0 + Orgs.office_bonus("steward"))
+	var food := 20.0 + _c(t, "farm") * (28 + int(m.plains) * 0.4) * pm + _c(t, "fishery") * (12 + int(m.water) * 1.2) * pm + _c(t, "hunter") * (8 + int(m.forest) * 0.3) * pm
+	food -= pop + int(t.garrison) * 0.5
 	if focus == "food":
-		food = int(food * 1.25) if food > 0 else food + 10
-	var food_cap := 200 + 300 * _c(t, "granary") + 60 * int(t.tier)
-	t.food = clampi(int(t.food) + food, -999, food_cap)
-	t.wood = mini(999, int(t.wood) + int(_c(t, "sawmill") * (2 + int(m.forest) * 0.2)))
-	t.stone = mini(999, int(t.stone) + int(_c(t, "quarry") * (1 + (int(m.hills) + int(m.mount)) * 0.15)))
-	t.ore = mini(999, int(t.ore) + int(_c(t, "mine") * (1 + int(m.mount) * 0.2 + int(m.hills) * 0.1)))
-	var gold := pop * 0.4 * float(tx.gold) + 6 * _c(t, "tavern") + 10 * _c(t, "market")
+		food = food * 1.25 if food > 0 else food + 10
+	t.food = clampi(int(t.food) + int(food), -999, store_cap(t, "food"))
+	t.wood = mini(store_cap(t, "wood"), int(t.wood) + int(_c(t, "sawmill") * (2 + int(m.forest) * 0.2) * pm))
+	t.stone = mini(store_cap(t, "stone"), int(t.stone) + int(_c(t, "quarry") * (1 + (int(m.hills) + int(m.mount)) * 0.15) * pm))
+	t.ore = mini(store_cap(t, "ore"), int(t.ore) + int(_c(t, "mine") * (1 + int(m.mount) * 0.2 + int(m.hills) * 0.1) * pm))
+	var gold := pop * 0.4 * float(tx.gold) + (6 * _c(t, "tavern") + 10 * _c(t, "market") + 2 * _c(t, "hunter")) * pm
 	if _c(t, "smithy") > 0 and int(t.ore) >= 2:
 		var used := mini(int(t.ore), 2 * _c(t, "smithy"))
 		t.ore = int(t.ore) - used
 		gold += used * 6
+	gold += 8 * _c(t, "guild_thief")
+	gold *= 1.0 + Orgs.office_bonus("treasurer") + Orgs.trade_bonus()
 	if focus == "trade":
 		gold *= 1.25
 	t.gold = mini(20000, int(t.gold) + int(gold))
 	# настрій
-	var happy := 55 + int(tx.happy) + 15 * _c(t, "chapel") + 5 * _c(t, "tavern") + (10 if str(B.get("steward", "")) != "" else 0)
+	var happy := 55 + int(tx.happy) + 12 * _c(t, "chapel") + 4 * _c(t, "tavern") + (10 if str(B.get("steward", "")) != "" else 0)
+	happy += int(Orgs.office_bonus("chaplain") * 40) - 4 * _c(t, "guild_thief")
 	if int(t.food) <= 0:
 		happy -= 25
+	if pop > cap:
+		happy -= 15
+	if jobs_of(t) > 0 and labour_of(t) > jobs_of(t) * 1.6:
+		happy -= 6  # безробіття
 	t.happy = clampi(int(lerpf(float(t.happy), float(happy), 0.2)), 0, 100)
-	# ріст
-	var grow := float(tx.grow) * (0.5 + float(t.happy) / 100.0)
-	if int(t.incoming) > 0 and pop < int(T.cap):
-		var arrive := mini(int(t.incoming), randi_range(1, 3 + _c(t, "chapel")))
-		arrive = mini(arrive, int(T.cap) - pop)
-		t.incoming = int(t.incoming) - arrive
-		t.pop = pop + arrive
-	elif int(t.food) > 40 and pop < int(T.cap) and randf() < (0.12 + 0.08 * _c(t, "chapel")) * grow:
-		t.pop = pop + 1 + (1 if randf() < 0.2 * _c(t, "tavern") else 0)
+	# населення: прибуття, народження, смерті
+	var mood := 0.5 + float(t.happy) / 100.0
+	var births := 0
+	var deaths := 0
+	var arrived := 0
+	var left := 0
+	if int(t.incoming) > 0 and pop < cap:
+		arrived = mini(int(t.incoming), randi_range(1, 3 + _c(t, "chapel")))
+		arrived = mini(arrived, cap - pop)
+		t.incoming = int(t.incoming) - arrived
+		t.pop = pop + arrived
+	elif int(t.incoming) > 0 and randf() < 0.1:
+		t.incoming = int(t.incoming) - 1  # нема де жити — пішли далі
+	if int(t.food) > 30 and int(t.pop) < cap:
+		t.acc_b = float(t.acc_b) + int(t.pop) * 0.004 * float(tx.grow) * mood * (1.0 + 0.25 * _c(t, "chapel")) * (1.0 + Orgs.office_bonus("chaplain"))
+	t.acc_d = float(t.acc_d) + int(t.pop) * 0.0008 * (4.0 if int(t.food) <= 0 else 1.0)
+	while float(t.acc_b) >= 1.0:
+		t.acc_b = float(t.acc_b) - 1.0
+		if int(t.pop) < cap:
+			t.pop = int(t.pop) + 1
+			births += 1
+	while float(t.acc_d) >= 1.0:
+		t.acc_d = float(t.acc_d) - 1.0
+		if int(t.pop) > 2:
+			t.pop = int(t.pop) - 1
+			deaths += 1
 	if int(t.food) < 0:
 		t.food = 0
 		t.pop = maxi(1, int(t.pop) - 1)
+		left += 1
 		if randf() < 0.3:
-			news.append("🍞 Голод у «%s»! Поселенці тікають. Будуй ферми й рибальні." % t.name)
+			news.append("🍞 Голод у «%s»! Поселенці тікають. Будуй ферми, рибальні й мисливців." % t.name)
 	if int(t.happy) < 25 and int(t.pop) > 3 and randf() < 0.25:
 		t.pop = int(t.pop) - 1
+		left += 1
 		if randf() < 0.3:
 			news.append("😠 У «%s» невдоволення: податки й нудьга. Хтось поїхав до тещі назавжди." % t.name)
-	# гарнізон із казарми
-	var gmax := 10 * _c(t, "barracks") + 5 * _c(t, "walls") + (6 if focus == "war" else 0)
-	if int(t.garrison) < gmax and randf() < 0.5:
+	# гарнізон: набір із жителів, скільки дозволяє населення
+	var gmax := levy_cap(t)
+	if int(t.garrison) < gmax and labour_of(t) > 2 and randf() < 0.5 + 0.1 * _c(t, "barracks"):
 		t.garrison = int(t.garrison) + 1
+	elif int(t.garrison) > gmax:
+		t.garrison = int(t.garrison) - 1
 	# набіги
 	var host: Dictionary = pol.wd.baronies[clampi(int(t.barony), 0, pol.wd.baronies.size() - 1)]
 	var danger := pol.is_demon(int(host.get("occ", -1))) or (int(host.get("occ", -1)) >= 0 and randf() < 0.3) or randf() < 0.004
 	if danger:
-		var def := int(t.garrison) + 8 * _c(t, "walls") + _guards_at(t)
+		var def := int(t.garrison) + 8 * _c(t, "walls") + _guards_at(t) + Orgs.defense_bonus(t)
 		if def >= 8 and randf() < 0.85:
 			t.garrison = maxi(0, int(t.garrison) - randi_range(0, 2))
 			if randf() < 0.25:
@@ -666,11 +826,21 @@ static func _town_day(pol: Politics, t: Dictionary) -> Array:
 			t.pop = maxi(1, int(int(t.pop) * 0.9))
 			t.gold = int(int(t.gold) * 0.7)
 			news.append("🔥 Ворог грабує «%s»! Населення й казна страждають. Мури й казарма допоможуть." % t.name)
+	# статистика: за сьогодні й за місяць
+	var dl := {"food": int(t.food) - int(before.food), "wood": int(t.wood) - int(before.wood), "stone": int(t.stone) - int(before.stone),
+		"ore": int(t.ore) - int(before.ore), "gold": int(t.gold) - int(before.gold), "births": births, "deaths": deaths, "arrived": arrived, "left": left}
+	t.st = dl
+	if day % 30 == 0 and not t.m.is_empty():
+		t.mp = t.m
+		t.m = {}
+	for k in dl:
+		t.m[k] = int(t.m.get(k, 0)) + int(dl[k])
+	t.m.days = int(t.m.get("days", 0)) + 1
 	return news
 
 
 static func _c(t: Dictionary, k: String) -> int:
-	return t.bld.count(k)
+	return lvl(t, k)
 
 
 static func _guards_at(t: Dictionary) -> int:
@@ -733,7 +903,7 @@ static func band_power(b: Dictionary) -> float:
 	for k in b.troops:
 		if Army.TROOPS.has(k):
 			s += float(Army.TROOPS[k].power) * int(b.troops[k])
-	return s * (1.0 + minf(0.5, 0.05 * int(b.get("wins", 0))))
+	return s * (1.0 + minf(0.5, 0.05 * int(b.get("wins", 0)))) * (1.0 + Orgs.captain_bonus(b) + Orgs.office_bonus("marshal") * 0.5)
 
 
 static func band_text(b: Dictionary) -> String:
@@ -759,6 +929,7 @@ static func send_retinue(cell: Vector2i, mode: String, realm: int, home := -1) -
 		if not t.is_empty():
 			b.x = float(t.x) + 0.5
 			b.y = float(t.y) + 0.5
+	Orgs.attach_captain(b)
 	d.bands.append(b)
 	return ""
 
@@ -772,7 +943,9 @@ static func raise_garrison(t: Dictionary, realm: int) -> String:
 		"x": float(t.x) + 0.5, "y": float(t.y) + 0.5, "tx": float(t.x) + 0.5, "ty": float(t.y) + 0.5,
 		"mode": "aid", "realm": realm, "home": int(t.id), "wins": 0, "losses": 0, "last": ""}
 	d.next = int(d.next) + 1
+	t.pop = maxi(1, int(t.pop) - int(t.garrison))  # ополченці йдуть із дому
 	t.garrison = 0
+	Orgs.attach_captain(b)
 	d.bands.append(b)
 	return ""
 
@@ -802,7 +975,10 @@ static func take_command(b: Dictionary) -> String:
 static func disband(b: Dictionary) -> void:
 	var t := town(int(b.get("home", -1)))
 	if not t.is_empty():
-		t.garrison = int(t.garrison) + mini(20, band_count(b))
+		var n := band_count(b)
+		t.garrison = int(t.garrison) + mini(levy_cap(t), n)
+		t.pop = int(t.pop) + n
+	Orgs.release_captain(b)
 	st().bands.erase(b)
 
 

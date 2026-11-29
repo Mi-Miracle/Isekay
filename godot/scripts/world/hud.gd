@@ -1739,6 +1739,11 @@ func open_smith(b: Dictionary) -> void:
 # ---------------------------------------------------------------- заклади міста
 
 func open_service(b: Dictionary, name: String) -> void:
+	if b.has("own") and not Estate.land().is_empty():
+		for k in Estate.LAND_BUILD:
+			if Estate.LAND_BUILD[k].name == name:
+				open_land_bld(b, k)
+				return
 	match name:
 		"Гільдія":
 			open_guild(b)
@@ -2805,15 +2810,24 @@ func open_office(b: Dictionary, kind: String = "house") -> void:
 			_info(v, "Земель ще немає.", 17)
 		else:
 			var T: Dictionary = Estate.LAND_TIERS[int(L.tier)]
-			_info(v, "🏰 %s «%s» · ділянок %d/%d · 🪵 %d · 🪨 %d · 💰 у казні %d" % [T.name, L.name, L.bld.size(), int(T.lots), int(L.wood), int(L.stone), int(L.gold)], 17, Game.C_GOLD)
-			for k in Estate.LAND_BUILD:
-				var B: Dictionary = Estate.LAND_BUILD[k]
-				var r := _row(v)
-				_info(r, "%s %s — %s" % [B.icon, B.name, B.desc], 15).custom_minimum_size.x = 640
-				_small_btn(r, "%d💰%s%s" % [int(B.gold), " %d🪵" % int(B.wood) if int(B.wood) > 0 else "", " %d🪨" % int(B.stone) if int(B.stone) > 0 else ""], func():
-					if not _err(Estate.build_land(k)):
-						toast("Збудовано: %s!" % B.name, Game.C_GOLD)
-						open_office(b, kind))
+			_info(v, "🏰 %s «%s» · ремісничих ділянок %d/%d · рівень будівель до %d · 🪵 %d · 🪨 %d · 💰 %d (у казні %d)" % [T.name, L.name, Domain.lots_used(L), int(T.lots), Estate.max_lvl(L), int(L.wood), int(L.stone), int(p.gold), int(L.gold)], 17, Game.C_GOLD)
+			_info(v, "Кожна будівля — одна: її не дублюють, а підіймають рівень. Житло, поля, ліс, копальні й мури ділянок не займають.", 14, Color(1, 1, 1, 0.65))
+			var ol := _scroll_list(v, 420)
+			for z in Estate.ZONES:
+				_left(ol, Estate.ZONES[z], 18, Color("#ffd6ec"))
+				for k in Estate.LAND_BUILD:
+					var B: Dictionary = Estate.LAND_BUILD[k]
+					if str(B.zone) != z:
+						continue
+					var cur := Domain.lvl(L, k)
+					var cost := Estate.build_cost(k, cur)
+					var r := _row(ol)
+					_info(r, "%s %s %s — %s" % [B.icon, B.name, ("★".repeat(cur) + " (рів. %d)" % cur) if cur > 0 else "", B.desc], 15, Color.WHITE if cur > 0 else Color(1, 1, 1, 0.8)).custom_minimum_size.x = 620
+					var full := cur >= Estate.max_lvl(L)
+					_small_btn(r, ("✅ Найвищий" if full else ("⬆️ Рів. %d: " % (cur + 1) if cur > 0 else "🏗️ ") + "%d💰%s%s" % [int(cost.gold), " %d🪵" % int(cost.wood) if int(cost.wood) > 0 else "", " %d🪨" % int(cost.stone) if int(cost.stone) > 0 else ""]), func():
+						if not _err(Estate.build_land(k)):
+							toast("%s %s — тепер рівень %d!" % [B.icon, B.name, Domain.lvl(Estate.land(), k)], Game.C_GOLD)
+							open_office(b, kind), full)
 			if int(L.tier) < Estate.LAND_TIERS.size() - 1:
 				var NX2: Dictionary = Estate.LAND_TIERS[int(L.tier) + 1]
 				var r3 := _row(v)
@@ -3019,7 +3033,8 @@ func _in_town(t: Dictionary) -> bool:
 
 # ---------------------------------------------------------------- володіння (v0.32)
 
-const DOMAIN_TABS := [["towns", "🏘️ Поселення"], ["title", "📜 Титул і заслуги"], ["army", "⚑ Військо"], ["baronies", "🛡️ Баронства"], ["duchies", "👑 Герцогства"]]
+const DOMAIN_TABS := [["towns", "🏘️ Поселення"], ["map", "🗺️ Мапа"], ["stats", "📊 Статистика"], ["court", "🏛️ Двір"], ["orders", "🗡️ Ордени й гільдії"], ["heroes", "🌟 Герої"],
+	["army", "⚑ Військо"], ["title", "📜 Титул"], ["baronies", "🛡️ Баронства"], ["duchies", "👑 Герцогства"], ["world", "🌍 Світ"]]
 
 
 ## Загальне керування володіннями (L, Стіл управителя в садибі).
@@ -3027,11 +3042,15 @@ func open_domain(tab := "towns", sel := -1) -> void:
 	var d := Domain.st()
 	var p := Player.ensure(Game.state)
 	var T := Domain.title()
+	if tab == "map":
+		open_domain_map()
+		return
 	var pv := _vbox_panel("%s %s %s — володіння" % [T.icon, Domain.title_name(), Game.state.get("hero_name", "")], 1040)
 	var v: VBoxContainer = pv[1]
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 6)
+	var row := HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("h_separation", 6)
+	row.add_theme_constant_override("v_separation", 6)
 	v.add_child(row)
 	for tb in DOMAIN_TABS:
 		if tb[0] == "baronies" and int(d.title) < 1:
@@ -3045,7 +3064,7 @@ func open_domain(tab := "towns", sel := -1) -> void:
 		bt.focus_mode = Control.FOCUS_NONE
 		bt.add_theme_font_size_override("font_size", 16)
 		var tid: String = tb[0]
-		bt.pressed.connect(func(): open_domain(tid))
+		bt.pressed.connect(func(): open_domain_map() if tid == "map" else open_domain(tid))
 		row.add_child(bt)
 	var liege := "—"
 	var sd := Domain.side()
@@ -3065,6 +3084,16 @@ func open_domain(tab := "towns", sel := -1) -> void:
 			_domain_baronies(list)
 		"duchies":
 			_domain_duchies(list)
+		"stats":
+			_domain_stats(list)
+		"court":
+			_domain_court(list)
+		"orders":
+			_domain_orders(list)
+		"heroes":
+			_domain_heroes(list)
+		"world":
+			_domain_world(list)
 	var c := _button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.45)
 	c.grab_focus.call_deferred()
@@ -3133,7 +3162,59 @@ func _domain_towns(list: VBoxContainer, sel: int) -> void:
 		_info(list, "Більше поселень дозволить вищий титул — див. «📜 Титул і заслуги».", 15, Color(1, 1, 1, 0.6))
 
 
-## Деталі одного поселення: місцевість, видобуток, будівлі, поселенці.
+## v0.34: будівля власного поселення — рівень, що дає, підняти рівень; для рудні — забрати руду й спуститися в шахту.
+func open_land_bld(b: Dictionary, key: String) -> void:
+	var L := Estate.land()
+	var B: Dictionary = Estate.LAND_BUILD[key]
+	var cur := Domain.lvl(L, key)
+	var pv := _vbox_panel("%s %s %s" % [B.icon, B.name, "★".repeat(cur)], 860)
+	var v: VBoxContainer = pv[1]
+	_info(v, "%s" % B.desc, 17, Color("#ffd6ec"))
+	var st: Dictionary = L.get("st", {})
+	_info(v, "Рівень %d/%d · робочих місць %d · працює людей %d%% · учора: 🍞 %+d · 🪵 %+d · 🪨 %+d · ⛏️ %+d · 💰 %+d" % [cur, Estate.max_lvl(L), int(B.get("jobs", 0)) * cur,
+		int(Domain.staff_eff(L) * 100), int(st.get("food", 0)), int(st.get("wood", 0)), int(st.get("stone", 0)), int(st.get("ore", 0)), int(st.get("gold", 0))], 16, Game.C_GOLD)
+	var r := _row(v)
+	if cur < Estate.max_lvl(L):
+		var c := Estate.build_cost(key, cur)
+		_small_btn(r, "⬆️ Підняти до рівня %d (%d💰 %d🪵 %d🪨)" % [cur + 1, int(c.gold), int(c.wood), int(c.stone)], func():
+			if not _err(Estate.build_land(key)):
+				toast("%s %s — рівень %d!" % [B.icon, B.name, Domain.lvl(Estate.land(), key)], Game.C_GOLD)
+				if world.town != null:
+					world.enter_place.call_deferred(b, "land")
+				close_overlay())
+	match key:
+		"mine":
+			_small_btn(r, "⛏️ Забрати руду (%d)" % int(L.ore), func():
+				toast(Domain.take_ore(Estate.land()), Game.C_GOLD, 5.0)
+				open_land_bld(b, key))
+			_small_btn(r, "🕳️ Спуститися в шахту", func():
+				close_overlay()
+				world.enter_dungeon(world.mine_info(b)))
+		"houses":
+			_info(v, "👥 %d/%d жителів · працездатних %d · робочих місць %d · за місяць: 👶 %d народилось, ✝️ %d померло, 🚶 %d прийшло, %d пішло" % [int(L.pop), Domain.cap_of(L), Domain.labour_of(L), Domain.jobs_of(L),
+				int(L.m.get("births", 0)), int(L.m.get("deaths", 0)), int(L.m.get("arrived", 0)), int(L.m.get("left", 0))], 16)
+			for w in Estate.SETTLER_WAYS:
+				var W: Dictionary = Estate.SETTLER_WAYS[w]
+				_small_btn(r, "%s (%d💰)" % [W.name, int(W.gold)], func():
+					var msg := Estate.invite_settlers(w)
+					toast(msg, Color("#a8f0c0") if msg.begins_with("Глашатаї") else Color("#ffb3b3"), 5.0)
+					open_land_bld(b, key))
+		"barracks", "walls":
+			_info(v, "🛡️ Гарнізон %d / можна набрати %d (з населення %d)" % [int(L.garrison), Domain.levy_cap(L), int(L.pop)], 16)
+		"guild_adv", "guild_thief", "guild_trade":
+			var kind: String = {"guild_adv": "adv", "guild_thief": "thief", "guild_trade": "trade"}[key]
+			var G := Orgs.guild(kind)
+			if not G.is_empty():
+				_info(v, "%s · членів %d · заробили %d 💰 у скарбницю" % [G.name, int(G.members), int(G.get("gold", 0))], 16)
+		"order_hall":
+			var O: Dictionary = Orgs.ensure().order
+			_info(v, ("🗡️ %s · лицарів %d/%d" % [O.name, int(O.knights), Orgs.order_cap()]) if not O.is_empty() else "Ордену ще нема — заснуй у вікні володінь (L → 🗡️ Ордени й гільдії).", 16)
+	var c2 := _button(v, "Вийти", close_overlay)
+	_show_overlay(pv[0], 0.35)
+	c2.grab_focus.call_deferred()
+
+
+## Деталі одного поселення: місцевість, видобуток, будівлі з рівнями, населення й військо.
 func open_town_panel(t: Dictionary) -> void:
 	if t.is_empty():
 		return
@@ -3144,11 +3225,22 @@ func open_town_panel(t: Dictionary) -> void:
 	var pv := _vbox_panel("%s «%s»" % [TT.name, t.name], 980)
 	var v: VBoxContainer = pv[1]
 	_info(v, "%s Місцевість: %s. %s" % [TT.desc, Domain.mix_text(m), "" if here else "Будувати й кликати поселенців — на місці (Контора)."], 16, Color("#ffd6ec"))
-	var food_d := 20 + int(t.bld.count("farm") * (28 + int(m.plains) * 0.4)) + int(t.bld.count("fishery") * (12 + int(m.water) * 1.2)) - int(t.pop)
-	_info(v, "👥 %d/%d (+%d в дорозі) · 🍞 %d (%+d/день) · 🪵 %d · 🪨 %d · ⛏️ руда %d · 💰 %d · 😊 настрій %d%% · 🛡️ гарнізон %d · податки: %s" % [int(t.pop), int(TT.cap),
-		int(t.incoming), int(t.food), food_d, int(t.wood), int(t.stone), int(t.ore), int(t.gold), int(t.happy), int(t.garrison), Domain.TAXES[int(t.tax)].name], 17, Game.C_GOLD)
-	var bl: Array = t.bld.map(func(k): return "%s %s" % [Estate.LAND_BUILD[k].icon, Estate.LAND_BUILD[k].name] if Estate.LAND_BUILD.has(k) else k)
-	_info(v, "Будівлі (%d/%d): %s" % [t.bld.size(), int(TT.lots), ", ".join(PackedStringArray(bl)) if not bl.is_empty() else "порожньо"], 16)
+	var st: Dictionary = t.get("st", {})
+	_info(v, "👥 %d/%d (+%d в дорозі) · працездатних %d, робочих місць %d (%d%%) · 🛡️ гарнізон %d/%d · 😊 %d%% · податки: %s" % [int(t.pop), Domain.cap_of(t), int(t.incoming),
+		Domain.labour_of(t), Domain.jobs_of(t), int(Domain.staff_eff(t) * 100), int(t.garrison), Domain.levy_cap(t), int(t.happy), Domain.TAXES[int(t.tax)].name], 16, Game.C_GOLD)
+	_info(v, "Склади: 🍞 %d/%d (%+d/день) · 🪵 %d/%d (%+d) · 🪨 %d/%d (%+d) · ⛏️ %d/%d (%+d) · 💰 казна %d (%+d)" % [int(t.food), Domain.store_cap(t, "food"), int(st.get("food", 0)),
+		int(t.wood), Domain.store_cap(t, "wood"), int(st.get("wood", 0)), int(t.stone), Domain.store_cap(t, "stone"), int(st.get("stone", 0)),
+		int(t.ore), Domain.store_cap(t, "ore"), int(st.get("ore", 0)), int(t.gold), int(st.get("gold", 0))], 16)
+	var by_zone := {}
+	for k in t.get("lv", {}):
+		if Estate.LAND_BUILD.has(k):
+			var z: String = Estate.LAND_BUILD[k].zone
+			if not by_zone.has(z):
+				by_zone[z] = []
+			by_zone[z].append("%s %s %d" % [Estate.LAND_BUILD[k].icon, Estate.LAND_BUILD[k].name, int(t.lv[k])])
+	for z in Estate.ZONES:
+		if by_zone.has(z):
+			_info(v, "%s: %s" % [Estate.ZONES[z], ", ".join(PackedStringArray(by_zone[z]))], 15)
 	var r := _row(v)
 	_small_btn(r, "Наказ: %s" % Domain.FOCUS.get(str(t.focus), "—"), func():
 		var ks: Array = Domain.FOCUS.keys()
@@ -3162,15 +3254,178 @@ func open_town_panel(t: Dictionary) -> void:
 		_small_btn(r, "⛏️ Забрати руду (%d)" % int(t.ore), func():
 			toast(Domain.take_ore(t), Game.C_GOLD)
 			open_town_panel(t))
-		_small_btn(r, "📣 Покликати поселенців (60💰)", func():
-			var msg := Estate.invite_settlers()
-			toast(msg, Color("#a8f0c0") if msg.begins_with("Глашатаї рознесли") else Color("#ffb3b3"), 5.0)
-			open_town_panel(t))
+		for w in Estate.SETTLER_WAYS:
+			var W: Dictionary = Estate.SETTLER_WAYS[w]
+			_small_btn(r, "%s (%d💰)" % [W.name, int(W.gold)], func():
+				var msg := Estate.invite_settlers(w)
+				toast(msg, Color("#a8f0c0") if msg.begins_with("Глашатаї рознесли") else Color("#ffb3b3"), 5.0)
+				open_town_panel(t))
 		_small_btn(r, "🗄️ Будівництво", func(): open_office({}, "land"))
 	var r2 := _row(v)
+	_small_btn(r2, "🗺️ Мапа володінь", func(): open_domain_map())
 	_small_btn(r2, "⬅️ Усі володіння", func(): open_domain("towns"))
 	_small_btn(r2, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.4)
+
+
+## Окрема мапа володінь — твої поселення, баронства, герцогства й угіддя на справжній місцевості.
+func open_domain_map() -> void:
+	var pv := _vbox_panel("🗺️ Мапа володінь", 1020)
+	var v: VBoxContainer = pv[1]
+	var dm := DomainMap.new()
+	dm.setup(world.wd, Vector2i(world.hero_cell()))
+	dm.picked.connect(func(id): open_town_panel(Domain.town(id)))
+	v.add_child(dm)
+	var d := Domain.st()
+	_info(v, "Поселень %d · баронств %d · герцогств %d · 👥 %d · 🛡️ загонів %d" % [d.towns.size(), d.baronies.size(), d.duchies.size(), Domain.total_pop(), d.bands.size()], 15, Game.C_GOLD)
+	var r := _row(v)
+	_small_btn(r, "📊 Статистика", func(): open_domain("stats"))
+	_small_btn(r, "🏘️ Поселення", func(): open_domain("towns"))
+	_small_btn(r, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.45)
+
+
+func _domain_stats(list: VBoxContainer) -> void:
+	var d := Domain.st()
+	if d.towns.is_empty():
+		_info(list, "Земель ще немає.", 17)
+		return
+	var tot := {}
+	var mon := {}
+	var stores := {"food": 0, "wood": 0, "stone": 0, "ore": 0, "gold": 0}
+	var caps := {"food": 0, "wood": 0, "stone": 0, "ore": 0}
+	var pop := 0
+	var lab := 0
+	var jobs := 0
+	var gar := 0
+	var levy := 0
+	for t in d.towns:
+		for k in t.get("st", {}):
+			tot[k] = int(tot.get(k, 0)) + int(t.st[k])
+		for k in t.get("m", {}):
+			mon[k] = int(mon.get(k, 0)) + int(t.m[k])
+		for k in stores:
+			stores[k] += int(t.get(k, 0))
+		for k in caps:
+			caps[k] += Domain.store_cap(t, k)
+		pop += int(t.pop)
+		lab += Domain.labour_of(t)
+		jobs += Domain.jobs_of(t)
+		gar += int(t.garrison)
+		levy += Domain.levy_cap(t)
+	_left(list, "⛏️ Видобуток за день (усі поселення)", 19, Color("#ffd6ec"))
+	_left(list, "🍞 їжа %+d · 🪵 дерево %+d · 🪨 камінь %+d · ⛏️ руда %+d · 💰 золото в казни %+d" % [int(tot.get("food", 0)), int(tot.get("wood", 0)), int(tot.get("stone", 0)), int(tot.get("ore", 0)), int(tot.get("gold", 0))], 16)
+	_left(list, "📦 Склади", 19, Color("#ffd6ec"))
+	_left(list, "🍞 %d/%d · 🪵 %d/%d · 🪨 %d/%d · ⛏️ %d/%d" % [stores.food, caps.food, stores.wood, caps.wood, stores.stone, caps.stone, stores.ore, caps.ore], 16)
+	_left(list, "🏦 Скарбниця", 19, Color("#ffd6ec"))
+	var wages := Orgs.wages_total()
+	_left(list, "Скарбниця %d 💰 · у казнах поселень %d 💰 · платня урядовцям −%d/день · утримання ордену −%d/день" % [int(d.treasury), stores.gold, wages, Orgs.order_knights() / 4], 16)
+	_left(list, "👥 Населення", 19, Color("#ffd6ec"))
+	_left(list, "Жителів %d (працездатних %d, робочих місць %d) · гарнізони %d/%d · у загонах %d" % [pop, lab, jobs, gar, levy, d.bands.reduce(func(a, b): return a + Domain.band_count(b), 0)], 16)
+	_left(list, "За %d дн. цього місяця: 👶 %d народилось · ✝️ %d померло · 🚶 %d прийшло · 🏃 %d пішло · приріст %+d" % [int(mon.get("days", 0)) / maxi(1, d.towns.size()), int(mon.get("births", 0)), int(mon.get("deaths", 0)),
+		int(mon.get("arrived", 0)), int(mon.get("left", 0)), int(mon.get("births", 0)) + int(mon.get("arrived", 0)) - int(mon.get("deaths", 0)) - int(mon.get("left", 0))], 16)
+	_left(list, "По поселеннях", 19, Color("#ffd6ec"))
+	for t in d.towns:
+		var s0: Dictionary = t.get("st", {})
+		_left(list, "%s «%s»: 👥 %d/%d · 🍞 %+d · 🪵 %+d · 🪨 %+d · ⛏️ %+d · 💰 %+d · 👶 %d за місяць · 🛡️ %d" % [Estate.LAND_TIERS[int(t.tier)].name, t.name, int(t.pop), Domain.cap_of(t),
+			int(s0.get("food", 0)), int(s0.get("wood", 0)), int(s0.get("stone", 0)), int(s0.get("ore", 0)), int(s0.get("gold", 0)), int(t.get("m", {}).get("births", 0)), int(t.garrison)], 15)
+
+
+func _domain_court(list: VBoxContainer) -> void:
+	var d := Orgs.ensure()
+	_info(list, "Посади двору: найми людей — і вони працюють, поки ти рубаєш драконів. Платня щодня зі скарбниці (або з казни поселень). Нові кандидати — раз на 14 днів.", 15, Color("#ffd6ec"))
+	var open := Orgs.open_offices()
+	for k in Orgs.OFFICES:
+		var O: Dictionary = Orgs.OFFICES[k]
+		if not open.has(k):
+			_left(list, "%s %s — відкривається з титулом «%s»" % [O.icon, O.name, Domain.TITLES[int(O.title)].name], 15, Color(1, 1, 1, 0.45))
+			continue
+		var hold = d.offices.get(k)
+		if hold is Dictionary:
+			var r := _row(list)
+			_info(r, "%s %s: %s · ✦%d · %s · %d💰/день · бонус +%d%% (%s)" % [O.icon, O.name, hold.name, int(hold.skill), Orgs.TRAITS[str(hold.trait)].name, Orgs.wage(hold), int(Orgs.office_bonus(k) * 100), O.desc], 15, Game.C_GOLD).custom_minimum_size.x = 800
+			_small_btn(r, "Звільнити", func():
+				Orgs.fire(k)
+				open_domain("court"))
+		else:
+			_left(list, "%s %s — вакантна (%s). Кандидати:" % [O.icon, O.name, O.desc], 16, Color("#ffd6ec"))
+			var cs := Orgs.candidates(k)
+			for i in cs.size():
+				var c: Dictionary = cs[i]
+				var r2 := _row(list)
+				_info(r2, "   %s, %d р. · майстерність ✦%d · %s · %d💰/день" % [c.name, int(c.age), int(c.skill), Orgs.TRAITS[str(c.trait)].name, Orgs.wage(c)], 15).custom_minimum_size.x = 760
+				_small_btn(r2, "Найняти (%d💰)" % (Orgs.wage(c) * 5), func():
+					if not _err(Orgs.hire(k, i)):
+						toast("📜 %s — тепер %s." % [c.name, O.name], Game.C_GOLD)
+						open_domain("court"))
+
+
+func _domain_orders(list: VBoxContainer) -> void:
+	var d := Orgs.ensure()
+	_left(list, "🗡️ Лицарський орден", 19, Color("#ffd6ec"))
+	if d.order.is_empty():
+		_left(list, "Власний орден дає лицарів у дружину, героїв і заслуги. Засновує барон і вище: 2000 💰. Командорство ордену (будівля в поселенні) — більше лицарів.", 15)
+		_small_btn(_row(list), "🗡️ Заснувати орден (2000💰)", func():
+			if not _err(Orgs.found_order()):
+				toast("🗡️ Засновано %s!" % Orgs.ensure().order.name, Game.C_GOLD, 5.0)
+				open_domain("orders"))
+	else:
+		var O: Dictionary = d.order
+		_left(list, "%s — «%s» · лицарів у командорстві %d/%d · утримання %d💰/день" % [O.name, O.motto, int(O.knights), Orgs.order_cap(), int(O.knights) / 4], 16, Game.C_GOLD)
+		_small_btn(_row(list), "⚔️ Покликати лицарів у дружину", func():
+			toast(Orgs.call_knights(), Game.C_GOLD, 5.0)
+			open_domain("orders"))
+	_left(list, "🏛️ Власні гільдії (будуються в поселеннях, у Конторі; потрібен титул барона)", 19, Color("#ffd6ec"))
+	for kind in Orgs.GUILDS:
+		var G0: Dictionary = Orgs.GUILDS[kind]
+		var L := Orgs.guild_lvl(kind)
+		if L <= 0:
+			_left(list, "%s %s — ще нема. Збудуй «%s» у будь-якому поселенні." % [G0.icon, G0.name, Estate.LAND_BUILD[G0.bld].name], 15, Color(1, 1, 1, 0.55))
+			continue
+		var G := Orgs.guild(kind)
+		var fx: String = {"adv": "б'ють монстрів довкола, бережуть від набігів, дають героїв", "thief": "тіньовий дохід, але жителі нервують", "trade": "+%d%% до золота всіх поселень" % int(Orgs.trade_bonus() * 100)}[kind]
+		_left(list, "%s %s · рівень %d · членів %d/%d · у скарбницю вже %d 💰 · %s" % [G0.icon, G.name, L, int(G.members), 6 + 10 * L, int(G.get("gold", 0)), fx], 15, Game.C_GOLD)
+
+
+func _domain_heroes(list: VBoxContainer) -> void:
+	var d := Orgs.ensure()
+	_info(list, "Герої з'являються в лавах твого ордену, гільдії авантюристів і загонів-переможців. Вільний герой стає капітаном нового загону (сильніший загін) або йде на подвиг по золото й славу. Місць для героїв: %d." % (Orgs.HERO_CAP + 2 * int(d.title)), 15, Color("#ffd6ec"))
+	if d.heroes.is_empty():
+		_left(list, "Героїв ще нема. Заснуй орден чи гільдію авантюристів — і чекай легенд.", 16, Color(1, 1, 1, 0.6))
+	for h in d.heroes:
+		var where := "вільний(а)"
+		if int(h.band) >= 0:
+			where = "капітан загону"
+		elif int(h.away) >= 0:
+			where = "у поході до %d дня" % int(h.away)
+		var r := _row(list)
+		_info(r, "🌟 %s · %s рів. %d · слава %d · подвигів %d · з «%s» · %s" % [h.name, Defs.HERO_CLASSES.get(h.cls, h.cls), int(h.lvl), int(h.fame), int(h.deeds), Orgs.org_name(str(h.org)), where], 15, Game.C_GOLD if int(h.band) >= 0 else Color.WHITE).custom_minimum_size.x = 800
+		var hid := int(h.id)
+		_small_btn(r, "🏆 На подвиг", func():
+			if not _err(Orgs.send_quest(hid)):
+				toast("%s вирушає на подвиг!" % Orgs.hero_of(hid).name, Game.C_GOLD)
+				open_domain("heroes"), int(h.band) >= 0 or int(h.away) >= 0)
+
+
+func _domain_world(list: VBoxContainer) -> void:
+	_info(list, "Двори, гільдії й ордени держав Дивосвіту. Вони живуть самі: призначають урядовців, злодії крадуть зі скарбниць, купці багатіють, а з гільдій і орденів виходять нові герої.", 15, Color("#ffd6ec"))
+	for s in world.pol.P.realms:
+		if bool(s.get("dead", false)):
+			continue
+		var id := int(s.id)
+		var R: Dictionary = world.wd.realms[id]
+		var o := Orgs.realm(world.pol, id)
+		_left(list, "%s · 💰 %s · стабільність %d%%" % [R.full_name, Politics.fmt(int(s.gold)), int(s.get("stability", 50))], 17, R.color.lightened(0.4))
+		var offs: Array = []
+		for k in ["steward", "treasurer", "marshal", "spymaster"]:
+			if o.offices.has(k):
+				offs.append("%s %s ✦%d" % [Orgs.OFFICES[k].icon, o.offices[k].name, int(o.offices[k].skill)])
+		_left(list, "   Двір: " + ", ".join(PackedStringArray(offs)), 14)
+		var gs: Array = o.guilds.map(func(g): return "%s %s (%s, сила %d)" % [Orgs.GUILDS[g.kind].icon, g.name, world.wd.baronies[int(g.city)].name, int(g.str)])
+		if not gs.is_empty():
+			_left(list, "   Гільдії: " + ", ".join(PackedStringArray(gs)), 14)
+		if not o.order.is_empty():
+			_left(list, "   🗡️ %s — %s, лицарів %d" % [o.order.name, o.order.master, int(o.order.knights)], 14)
 
 
 func _domain_title(list: VBoxContainer) -> void:

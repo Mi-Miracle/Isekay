@@ -72,20 +72,31 @@ const LAND_TIERS := [
 	{"name": "Замок", "lots": 13, "cap": 360, "cost": 25000, "rank": 5, "desc": "Королі починають надсилати листівки."},
 ]
 
+## v0.34: кожна будівля одна — її не дублюють, а підіймають рівень (до MAX_LVL, і не вище за рівень поселення + 2).
+## zone — де вона стоїть: house — житловий квартал, craft — ремісничий (займає ділянку), field — поля,
+## forest — ліс, mine — копальні, water — берег, wall — мури по периметру. jobs — робочих місць на рівень.
 const LAND_BUILD := {
-	"farm": {"name": "Ферма", "icon": "🌾", "gold": 150, "wood": 0, "stone": 0, "desc": "+35 їжі щодня"},
-	"sawmill": {"name": "Лісопильня", "icon": "🪵", "gold": 200, "wood": 0, "stone": 0, "desc": "+4 дерева щодня"},
-	"quarry": {"name": "Каменоломня", "icon": "🪨", "gold": 250, "wood": 10, "stone": 0, "desc": "+3 каменю щодня"},
-	"tavern": {"name": "Корчма", "icon": "🍺", "gold": 300, "wood": 20, "stone": 5, "desc": "+6 золота щодня, поселенці приходять охочіше"},
-	"market": {"name": "Торжок", "icon": "💰", "gold": 400, "wood": 25, "stone": 15, "desc": "+10 золота щодня"},
-	"chapel": {"name": "Каплиця Люмі", "icon": "⛪", "gold": 350, "wood": 15, "stone": 20, "desc": "Жителі щасливіші — швидше росте населення"},
-	"barracks": {"name": "Казарма", "icon": "🛡️", "gold": 500, "wood": 30, "stone": 30, "desc": "Гарнізон до 10 ополченців: відбиває набіги, з нього збирають загони"},
-	"fishery": {"name": "Рибальня", "icon": "🐟", "gold": 180, "wood": 10, "stone": 0, "need": "water", "desc": "+їжа з річки чи моря (потрібна вода поруч)"},
-	"mine": {"name": "Рудня", "icon": "⛏️", "gold": 450, "wood": 20, "stone": 10, "need": "hills", "desc": "+руда щодня (потрібні пагорби чи гори поруч)"},
-	"smithy": {"name": "Кузня", "icon": "⚒️", "gold": 380, "wood": 15, "stone": 15, "desc": "Перековує руду на золото: +6 💰 за кожну руду"},
-	"granary": {"name": "Комора", "icon": "🏚️", "gold": 220, "wood": 20, "stone": 5, "desc": "+300 до запасу їжі, хліб не пропадає"},
-	"walls": {"name": "Мури", "icon": "🧱", "gold": 600, "wood": 10, "stone": 50, "desc": "+8 до оборони й +5 гарнізону"},
+	"houses": {"name": "Житловий квартал", "icon": "🏘️", "zone": "house", "gold": 120, "wood": 15, "stone": 0, "jobs": 0, "desc": "Хати для жителів: +місця для населення на кожен рівень"},
+	"farm": {"name": "Ферма", "icon": "🌾", "zone": "field", "gold": 150, "wood": 0, "stone": 0, "jobs": 8, "desc": "Лани довкола: +їжа (більше на рівнинах)"},
+	"fishery": {"name": "Рибальня", "icon": "🐟", "zone": "water", "gold": 180, "wood": 10, "stone": 0, "jobs": 5, "need": "water", "desc": "+їжа з річки чи моря (потрібна вода поруч)"},
+	"sawmill": {"name": "Лісоповал", "icon": "🪵", "zone": "forest", "gold": 200, "wood": 0, "stone": 0, "jobs": 6, "desc": "Лісоруби й пилорама в лісі: +дерево (більше в густому лісі)"},
+	"hunter": {"name": "Мисливська заимка", "icon": "🏹", "zone": "forest", "gold": 160, "wood": 8, "stone": 0, "jobs": 3, "need": "forest", "desc": "Дичина й шкури: +їжа і трохи золота (потрібен ліс поруч)"},
+	"quarry": {"name": "Каменоломня", "icon": "🪨", "zone": "mine", "gold": 250, "wood": 10, "stone": 0, "jobs": 6, "desc": "+камінь (більше біля пагорбів)"},
+	"mine": {"name": "Рудня", "icon": "⛏️", "zone": "mine", "gold": 450, "wood": 20, "stone": 10, "jobs": 8, "need": "hills", "desc": "Шахта: +руда щодня, туди можна спуститися (потрібні пагорби чи гори)"},
+	"tavern": {"name": "Корчма", "icon": "🍺", "zone": "craft", "gold": 300, "wood": 20, "stone": 5, "jobs": 3, "desc": "+золото, поселенці приходять охочіше, жителі веселіші"},
+	"market": {"name": "Торжок", "icon": "💰", "zone": "craft", "gold": 400, "wood": 25, "stone": 15, "jobs": 3, "desc": "+золото від торгівлі"},
+	"chapel": {"name": "Каплиця Люмі", "icon": "⛪", "zone": "craft", "gold": 350, "wood": 15, "stone": 20, "jobs": 2, "desc": "Жителі щасливіші, народжується більше дітей"},
+	"smithy": {"name": "Кузня", "icon": "⚒️", "zone": "craft", "gold": 380, "wood": 15, "stone": 15, "jobs": 4, "desc": "Перековує руду на золото й зброю для ополчення"},
+	"granary": {"name": "Комора", "icon": "🏚️", "zone": "craft", "gold": 220, "wood": 20, "stone": 5, "jobs": 1, "desc": "+300 до запасу їжі, дерева й каменю на рівень"},
+	"barracks": {"name": "Казарма", "icon": "🛡️", "zone": "craft", "gold": 500, "wood": 30, "stone": 30, "jobs": 2, "desc": "Більший набір у гарнізон (+2% населення на рівень), муштра"},
+	"guild_adv": {"name": "Гільдія авантюристів", "icon": "⚔️", "zone": "craft", "gold": 900, "wood": 40, "stone": 30, "jobs": 2, "title": 1, "desc": "Власна гільдія: авантюристи б'ють монстрів довкола, приносять золото й героїв"},
+	"guild_thief": {"name": "Гільдія злодіїв", "icon": "🗝️", "zone": "craft", "gold": 700, "wood": 20, "stone": 10, "jobs": 2, "title": 1, "desc": "Тіньовий дохід і шпигуни. Жителі трохи нервують"},
+	"guild_trade": {"name": "Торгова гільдія", "icon": "⚖️", "zone": "craft", "gold": 1000, "wood": 30, "stone": 30, "jobs": 3, "title": 1, "desc": "Купці: +% до золота всіх твоїх поселень"},
+	"order_hall": {"name": "Командорство ордену", "icon": "🗡️", "zone": "craft", "gold": 1500, "wood": 40, "stone": 60, "jobs": 2, "title": 1, "desc": "Дім лицарського ордену: більше лицарів і нові герої"},
+	"walls": {"name": "Мури", "icon": "🧱", "zone": "wall", "gold": 600, "wood": 10, "stone": 50, "jobs": 0, "desc": "+оборона й гарнізон; на 2-му рівні — кам'яні з вежами"},
 }
+const MAX_LVL := 5
+const ZONES := {"house": "🏘️ Житловий квартал", "craft": "🏛️ Ремесла й служби", "field": "🌾 Поля", "forest": "🌲 Ліс", "mine": "⛏️ Копальні", "water": "🐟 Берег", "wall": "🧱 Оборона"}
 
 
 # ---------------------------------------------------------------- state
@@ -462,41 +473,80 @@ static func upgrade_land() -> String:
 
 
 static func count_bld(key: String) -> int:
-	return land().get("bld", []).filter(func(x): return x == key).size()
+	return Domain.lvl(land(), key)
 
 
+## Ціна наступного рівня будівлі: кожен рівень дорожчий за попередній.
+static func build_cost(key: String, cur: int) -> Dictionary:
+	var B: Dictionary = LAND_BUILD[key]
+	var m := 1.0 + 0.8 * cur
+	return {"gold": int(int(B.gold) * m), "wood": int(int(B.wood) * m), "stone": int(int(B.stone) * m + (10 * cur if key != "walls" else 0))}
+
+
+static func max_lvl(L: Dictionary) -> int:
+	return mini(MAX_LVL, int(L.get("tier", 0)) + 2)
+
+
+## Збудувати (рівень 1) або підняти рівень. Ділянки займають лише будівлі ремісничого кварталу.
 static func build_land(key: String) -> String:
 	var L := land()
+	if L.is_empty():
+		return "Земель ще немає."
 	var p := Player.ensure(Game.state)
 	var B: Dictionary = LAND_BUILD[key]
-	if B.has("need") and Game.world != null:
+	var cur := Domain.lvl(L, key)
+	if B.has("title") and int(Domain.st().title) < int(B.title):
+		return "%s дозволено засновувати лише барону й вище." % B.name
+	if cur >= max_lvl(L):
+		return "%s вже рівня %d — вище не дозволяє рівень поселення («%s»)." % [B.name, cur, LAND_TIERS[int(L.tier)].name] if cur < MAX_LVL else "%s — найвищого рівня!" % B.name
+	if cur == 0 and B.has("need") and Game.world != null:
 		var m := Domain.terrain_mix(Game.world, L)
 		if B.need == "water" and int(m.water) < 3:
 			return "Рибальні потрібна вода поруч — а тут хіба що калюжа."
 		if B.need == "hills" and int(m.hills) + int(m.mount) < 4:
 			return "Рудню будують біля пагорбів чи гір. Тут руда хіба в казках."
-	if L.bld.size() >= int(LAND_TIERS[int(L.tier)].lots):
-		return "Усі ділянки зайняті — розшир землі."
-	if int(p.gold) < int(B.gold) or int(L.wood) < int(B.wood) or int(L.stone) < int(B.stone):
-		return "Потрібно %d 💰, %d дерева, %d каменю." % [int(B.gold), int(B.wood), int(B.stone)]
-	p.gold = int(p.gold) - int(B.gold)
-	L.wood = int(L.wood) - int(B.wood)
-	L.stone = int(L.stone) - int(B.stone)
-	L.bld.append(key)
+		if B.need == "forest" and int(m.forest) < 4:
+			return "Мисливцям потрібен ліс поруч — а тут три кущі й ображений заєць."
+	if cur == 0 and str(B.zone) == "craft" and Domain.lots_used(L) >= int(LAND_TIERS[int(L.tier)].lots):
+		return "Усі ділянки ремісничого кварталу зайняті — підніми рівень наявних будівель або розшир поселення."
+	var c := build_cost(key, cur)
+	if int(p.gold) < int(c.gold) or int(L.wood) < int(c.wood) or int(L.stone) < int(c.stone):
+		return "Потрібно %d 💰, %d дерева, %d каменю." % [int(c.gold), int(c.wood), int(c.stone)]
+	p.gold = int(p.gold) - int(c.gold)
+	L.wood = int(L.wood) - int(c.wood)
+	L.stone = int(L.stone) - int(c.stone)
+	Domain.set_lvl(L, key, cur + 1)
+	if cur > 0:
+		Domain.add_merit(1)
 	return ""
 
 
-static func invite_settlers() -> String:
+## v0.34: набір поселенців — три способи. herald: глашатаї (дешево), recruit: вербувальники в містах (більше людей),
+## refuge: притулок біженцям (безкоштовно, але настрій падає).
+const SETTLER_WAYS := {
+	"herald": {"name": "📣 Глашатаї", "gold": 60, "n": [5, 12], "cool": 7, "happy": 0, "desc": "Рознести звістку довкола"},
+	"recruit": {"name": "📜 Вербувальники в містах", "gold": 260, "n": [14, 26], "cool": 12, "happy": 0, "title": 1, "desc": "Кличуть ремісників із сусідніх міст"},
+	"refuge": {"name": "⛺ Притулок біженцям", "gold": 0, "n": [8, 18], "cool": 15, "happy": -12, "desc": "Безкоштовно, але голодні й налякані"},
+}
+
+
+static func invite_settlers(way := "herald") -> String:
 	var L := land()
 	var p := Player.ensure(Game.state)
+	var W: Dictionary = SETTLER_WAYS.get(way, SETTLER_WAYS.herald)
 	if int(L.cool) > today():
 		return "Глашатаї ще відпочивають (%d дн.)." % (int(L.cool) - today())
-	if int(p.gold) < 60:
-		return "Глашатаям треба заплатити 60 💰."
-	p.gold = int(p.gold) - 60
-	var n := randi_range(5, 12) + count_bld("tavern") * 3
+	if W.has("title") and int(Domain.st().title) < int(W.title):
+		return "Вербувальників наймає лише барон і вище."
+	if int(p.gold) < int(W.gold):
+		return "Потрібно %d 💰." % int(W.gold)
+	if int(L.pop) + int(L.incoming) >= Domain.cap_of(L):
+		return "Нема де жити! Підніми рівень житлового кварталу (%d/%d)." % [int(L.pop) + int(L.incoming), Domain.cap_of(L)]
+	p.gold = int(p.gold) - int(W.gold)
+	var n := randi_range(int(W.n[0]), int(W.n[1])) + Domain.lvl(L, "tavern") * 3
 	L.incoming = int(L.incoming) + n
-	L.cool = today() + 7
+	L.cool = today() + int(W.cool)
+	L.happy = clampi(int(L.happy) + int(W.happy), 0, 100)
 	return "Глашатаї рознесли звістку! Скоро прийде ~%d поселенців." % n
 
 

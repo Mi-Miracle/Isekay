@@ -32,8 +32,10 @@ static func cap(p: Dictionary) -> int:
 	var c := 20 + 3 * int(p.lvl)
 	if not Lords.st().knight.is_empty():
 		c += 40
+	# v0.34: військо з власних земель залежить від населення (набір із жителів)
 	for t in Domain.towns():
-		c += 20 * (int(t.get("tier", 0)) + 1)
+		c += 10 + 2 * Domain.levy_cap(t)
+	c += Orgs.order_knights()
 	c += 40 * int(Domain.st().title)
 	return c
 
