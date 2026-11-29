@@ -233,6 +233,7 @@ static func turn_in(i: int) -> String:
 	var pts := int(round(int(q.pts) * Clan.fame_mul()))
 	g.points = int(g.points) + pts
 	g.done = int(g.done) + 1
+	Domain.add_merit(1 + int(q.get("rank", 0)))
 	g.active.remove_at(i)
 	Saga.note("guild")
 	var txt := "+%d 💰 · +%d досвіду · +%d очок гільдії" % [gold, int(q.xp), pts]

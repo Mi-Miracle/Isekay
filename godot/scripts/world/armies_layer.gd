@@ -161,6 +161,25 @@ func _draw() -> void:
 		draw_colored_polygon(PackedVector2Array([pp + Vector2(0, -u2 * 2.0), pp + Vector2(u2 * 1.3, -u2 * 1.6), pp + Vector2(0, -u2 * 1.2)]), Color("#ff6a9a"))
 		if z >= 0.8:
 			labels.append([pp + Vector2(0, u2 * 0.8), "📍 " + str(pin[2]), 12, Color("#ffd6ec"), false])
+	# v0.32: загони героя
+	for bd in Domain.st().bands:
+		var p := Vector2(float(bd.x), float(bd.y)) * cell
+		if not vr.has_point(p):
+			continue
+		var u := cell * 0.75 * k
+		draw_set_transform(p + Vector2(0, u * 0.4), 0, Vector2(1, 0.35))
+		draw_circle(Vector2.ZERO, u * 0.9, Color(0, 0, 0, 0.3))
+		draw_set_transform(Vector2.ZERO)
+		draw_circle(p, u * (1.2 + 0.08 * sin(t * 4.0)), Color(1, 0.45, 0.75, 0.3))
+		for i in 3:
+			var q := p + Vector2((i - 1) * u * 0.5, -absf(sin(t * 6.0 + i)) * u * 0.1)
+			draw_rect(Rect2(q + Vector2(-u * 0.16, -u * 0.55), Vector2(u * 0.32, u * 0.5)), Color("#5a6a8a"))
+			draw_circle(q + Vector2(0, -u * 0.7), u * 0.17, Color("#f2d2b6"))
+			draw_line(q + Vector2(u * 0.22, -u * 0.2), q + Vector2(u * 0.22, -u * 1.0), Color("#d8dde6"), maxf(1.0, u * 0.06))
+		draw_line(p + Vector2(-u * 0.6, 0), p + Vector2(-u * 0.6, -u * 1.6), Color(0.3, 0.2, 0.1), maxf(1.0, u * 0.08))
+		draw_colored_polygon(PackedVector2Array([p + Vector2(-u * 0.6, -u * 1.6), p + Vector2(u * 0.3, -u * 1.4), p + Vector2(-u * 0.6, -u * 1.15)]), Color("#e05a9a"))
+		if z >= 0.6:
+			labels.append([p + Vector2(0, u * 0.9), "⚑ %s ×%d" % [bd.name, Domain.band_count(bd)], 12, Color("#ffc4e1"), false])
 	# каравани героя (туди й назад)
 	var day_f := float(Game.state.minutes) / 1440.0
 	for cv in Caravans.st().list:

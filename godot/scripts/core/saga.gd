@@ -176,9 +176,9 @@ static func value(g: Dictionary, p: Dictionary) -> int:
 		"land":
 			return 0 if Estate.land().is_empty() else 1
 		"land_pop":
-			return 0 if Estate.land().is_empty() else int(Estate.land().get("pop", 0))
+			return Domain.total_pop()
 		"land_tier":
-			return -1 if Estate.land().is_empty() else int(Estate.land().get("tier", 0))
+			return Domain.max_tier()
 		"married":
 			return 1 if Family.married() else 0
 		"mount":

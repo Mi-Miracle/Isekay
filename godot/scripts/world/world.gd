@@ -37,6 +37,9 @@ var _terrain_mat: ShaderMaterial
 var _realm_mix := 0.0
 var _realm_target := 0.0
 var _zoom_target := 2.2
+## v0.32: ширший діапазон наближення мапи (коліщатко, +/−).
+const ZOOM_MIN := 0.15
+const ZOOM_MAX := 9.0
 var _path: Array[Vector2i] = []
 var _thread: Thread
 var _ready_done := false
@@ -85,6 +88,7 @@ func _on_generated(data: WorldData) -> void:
 	wd = data
 	Great.apply(wd)
 	Game.world = wd
+	Domain.migrate(wd)
 	pol = Politics.new(wd)
 	if Game.state.has("politics") and Game.state.politics is Dictionary:
 		pol.restore(Game.state.politics)
@@ -765,7 +769,15 @@ func enter_place(b: Dictionary, m: String) -> void:
 		hud.banner("🏠 " + Estate.HOUSE_LEVELS[int(Estate.house().lvl)].name, "Вдома! Дім — спати й керувати, прибудови — ремесла, город — грядки.")
 	elif m == "land":
 		var L := Estate.land()
-		hud.banner("🏰 %s «%s»" % [Estate.LAND_TIERS[int(L.tier)].name, L.name], "Жителів: %d. Садиба — казна, будівництво й поселенці." % int(L.pop))
+		hud.banner("🏰 %s «%s»" % [Estate.LAND_TIERS[int(L.tier)].name, L.name], "Жителів: %d. Садиба — твій дім і керування, Контора — будівництво." % int(L.pop))
+	elif m == "manor":
+		hud.banner("🏛️ Садиба «%s»" % Estate.land().get("name", ""), "Ліжко, скриня, кухня — і стіл управителя: усі твої володіння звідси.")
+
+
+## v0.32: увійти у власне поселення на мапі.
+func enter_own(t: Dictionary) -> void:
+	Domain.set_cur(int(t.id))
+	enter_place(Domain.pseudo(wd, t), "land")
 
 
 func _on_town_done() -> void:
@@ -773,7 +785,9 @@ func _on_town_done() -> void:
 	var back_mode := ""
 	if town != null and town.mode != "town":
 		back = town.b
-		back_mode = "home" if town.mode == "interior" else ""
+		back_mode = "home" if town.mode == "interior" else ("land" if town.mode == "manor" else "")
+		if town.mode == "land" and back.has("own"):
+			back = {}
 	town.queue_free()
 	town = null
 	if not back.is_empty():
@@ -1412,6 +1426,16 @@ func _update_near() -> void:
 			best = d
 			_near = dg
 			_near_kind = "d"
+	var own := Domain.town_near(hc, best)
+	if not own.is_empty():
+		best = hc.distance_to(Vector2(float(own.x) + 0.5, float(own.y) + 0.5))
+		_near = own
+		_near_kind = "s"
+	var band := Domain.band_near(hc, minf(best, 1.8))
+	if not band.is_empty():
+		best = hc.distance_to(Vector2(float(band.x), float(band.y)))
+		_near = band
+		_near_kind = "band"
 	_near_army = {}
 	for a in pol.P.armies:
 		var ap: Vector2 = pol.moving_pos(int(a.node), a.path, float(a.prog))
@@ -1428,6 +1452,10 @@ func _update_near() -> void:
 		hud.set_prompt("E — увійти: %s (%s)" % [_near.name, Defs.SETTLEMENT[_near.type].name])
 	elif _near_kind == "d":
 		hud.set_prompt("E — оглянути: %s (рів. %d)" % [_near.name, _near.level])
+	elif _near_kind == "s":
+		hud.set_prompt("E — увійти: 🏰 %s «%s» (твої землі · 👥 %d)" % [Estate.LAND_TIERS[int(_near.tier)].name, _near.name, int(_near.pop)])
+	elif _near_kind == "band":
+		hud.set_prompt("E — твій загін ⚑ «%s» (%d воїнів) — взяти командування або залишити" % [_near.name, Domain.band_count(_near)])
 	else:
 		var sp := Crafts.spot(wd, Vector2i(hc))
 		hud.set_prompt("G — порибалити 🎣" if sp == "fish" else ("G — пошукати трави 🌿" if sp == "herb" else ""))
@@ -1442,9 +1470,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom_target = clampf(_zoom_target * 1.15, 0.3, 5.0)
+			_zoom_target = clampf(_zoom_target * 1.15, ZOOM_MIN, ZOOM_MAX)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom_target = clampf(_zoom_target / 1.15, 0.3, 5.0)
+			_zoom_target = clampf(_zoom_target / 1.15, ZOOM_MIN, ZOOM_MAX)
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			var c := Vector2i(get_global_mouse_position() / CELL)
 			if not go_to_cell(c):
@@ -1470,6 +1498,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						enter_town(_near)
 				elif _near_kind == "d":
 					hud.open_dungeon(_near)
+				elif _near_kind == "s":
+					enter_own(_near)
+				elif _near_kind == "band":
+					hud.open_band(_near)
 			KEY_F5:
 				save()
 			KEY_T:
@@ -1516,9 +1548,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F10, KEY_QUOTELEFT:
 				hud.open_cheats()
 			KEY_EQUAL, KEY_KP_ADD:
-				_zoom_target = clampf(_zoom_target * 1.25, 0.3, 5.0)
+				_zoom_target = clampf(_zoom_target * 1.25, ZOOM_MIN, ZOOM_MAX)
 			KEY_MINUS, KEY_KP_SUBTRACT:
-				_zoom_target = clampf(_zoom_target / 1.25, 0.3, 5.0)
+				_zoom_target = clampf(_zoom_target / 1.25, ZOOM_MIN, ZOOM_MAX)
 		get_viewport().set_input_as_handled()
 
 
@@ -1846,6 +1878,7 @@ func _selftest() -> void:
 	await _selftest_v29(tree, pl2)
 	await _selftest_v30(tree, pl2)
 	await _selftest_v31(tree, pl2)
+	await _selftest_v32(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2751,7 +2784,7 @@ func _selftest_v29(tree: SceneTree, pl: Dictionary) -> void:
 	Selftest.shot(town if town != null else self, "29c_home")
 	var land_ok := true
 	if not Estate.land().is_empty():
-		enter_place(wd.baronies[int(Estate.land().barony)], "land")
+		enter_own(Estate.land())
 		await tree.create_timer(0.8).timeout
 		land_ok = town != null and town.mode == "land"
 		Selftest.shot(town if town != null else self, "29d_land")
@@ -2853,6 +2886,93 @@ func _selftest_v30(tree: SceneTree, pl: Dictionary) -> void:
 
 
 ## v0.31: прибудови з дією, бібліотека, робочий стіл, усі ремесла в домі, продаж лише на ринку, прокрутка пітомців.
+## v0.32: застрягання в домі, город, справжні поселення на мапі, титули, баронства, загони, мапа з наближенням.
+func _selftest_v32(tree: SceneTree, pl: Dictionary) -> void:
+	var tb: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Ринок"))[0]
+	var old_h = Game.state.get("house")
+	Game.state.house = {"barony": int(tb.id), "lvl": 2, "annex": ["coop"], "plots": [], "stash": [], "slept": -1}
+	enter_place(tb, "interior")
+	await tree.create_timer(0.6).timeout
+	var spawn_ok: bool = town != null and town._free(town.hero.position)
+	enter_place(tb, "home")
+	await tree.create_timer(0.6).timeout
+	var garden_ok := false
+	if town != null:
+		for bd in town.buildings:
+			if bd.name == "Город":
+				garden_ok = town._walkable_tile(bd.rect.position + Vector2i(1, 1))
+	if old_h is Dictionary:
+		Game.state.house = old_h
+	else:
+		Game.state.erase("house")
+	# поселення на мапі
+	if Domain.towns().is_empty():
+		Domain.found(wd, Vector2i(int(tb.x), int(tb.y)), true)
+	var t0: Dictionary = Domain.towns()[0]
+	var on_map: bool = wd.barony_at(Vector2i(int(t0.x), int(t0.y))).get("cell", -1) != int(t0.y) * Defs.W + int(t0.x) and wd.walkable(Vector2i(int(t0.x), int(t0.y)))
+	enter_own(t0)
+	await tree.create_timer(0.7).timeout
+	var land_big: bool = town != null and town.mode == "land" and town.W >= 46
+	Selftest.shot(town if town != null else self, "32a_own_land")
+	enter_place(Domain.pseudo(wd, t0), "manor")
+	await tree.create_timer(0.7).timeout
+	var manor_names: Array = town.buildings.map(func(x): return x.name) if town != null else []
+	var manor_ok: bool = manor_names.has("Стіл управителя") and manor_names.has("Ліжко") and town._free(town.hero.position)
+	Selftest.shot(town if town != null else self, "32b_manor")
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+		visible = true
+		_lab_cl.visible = true
+		set_process(true)
+		hud.set_town_mode(false)
+		cam.make_current()
+	# титули, баронства, нові поселення
+	Domain.add_merit(1000)
+	var g0 := Domain.grant_next(true)
+	for i in 2:
+		var near := Vector2i(int(t0.x) + 6 + i * 5, int(t0.y) + 3)
+		Domain.found(wd, near, true)
+	Domain.grant_next(true)
+	var nb0: int = Domain.st().baronies.size()
+	if Domain.towns().size() >= 3 and nb0 < 2:
+		Domain.new_barony(Domain.towns()[Domain.towns().size() - 1])
+	Domain.grant_next(true)
+	var titles_ok: bool = g0 == "" and int(Domain.st().title) == 3 and Domain.st().baronies.size() >= 2 and not Domain.st().duchies.is_empty()
+	for i in 5:
+		Domain.daily(pol)
+	# загін на допомогу державі, потім — повернути командування
+	Army.st().troops["knights"] = 40
+	var sd := maxi(0, Domain.side())
+	var se := Domain.send_retinue(Vector2i(hero_cell()), "aid", sd)
+	var band: Dictionary = Domain.st().bands[Domain.st().bands.size() - 1] if not Domain.st().bands.is_empty() else {}
+	for i in 3:
+		Domain.bands_day(pol)
+	var cmd := Domain.take_command(band) if not band.is_empty() else ""
+	var army_ok: bool = se == "" and not band.is_empty() and Army.count() > 0
+	hud.open_domain("towns")
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "32c_domain")
+	hud.open_domain("army")
+	await tree.create_timer(0.3).timeout
+	Selftest.shot(self, "32d_domain_army")
+	hud.close_overlay()
+	hud.open_world_map()
+	await tree.create_timer(0.4).timeout
+	var zoomed := false
+	for n in (hud._overlay.find_children("*", "", true, false) if is_instance_valid(hud._overlay) else []):
+		if n.has_method("center_on"):
+			n.center_on(Vector2(float(t0.x), float(t0.y)), 6.0)
+			zoomed = n.zoom > 5.0
+	await tree.create_timer(0.3).timeout
+	Selftest.shot(self, "32e_worldmap_zoom")
+	hud.close_overlay()
+	Army.st().troops = {}
+	Selftest.step("v32_domain", spawn_ok and garden_ok and on_map and land_big and manor_ok and titles_ok and army_ok and zoomed,
+		"появу вдома вільно: %s · город прохідний: %s · поселення на мапі: %s · землі великі: %s · садиба: %s · титул %s, баронств %d, герцогств %d · загін: %s / %s · мапа наближена: %s" % [spawn_ok, garden_ok, on_map, land_big, manor_names, Domain.title_name(), Domain.st().baronies.size(), Domain.st().duchies.size(), se, cmd, zoomed])
+
+
 func _selftest_v31(tree: SceneTree, pl: Dictionary) -> void:
 	var tb: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Ринок"))[0]
 	var had_house := not Estate.house().is_empty()

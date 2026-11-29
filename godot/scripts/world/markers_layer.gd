@@ -82,22 +82,37 @@ func _post(k: float) -> void:
 
 func _draw_own(k: float) -> void:
 	var h := Estate.house()
+	var t := Time.get_ticks_msec() / 1000.0
 	if not h.is_empty():
 		var B: Dictionary = wd.baronies[int(h.barony)]
 		var p := Vector2(B.x + 1.6, B.y - 0.4) * cell
-		var u := cell * k * 0.8
-		draw_circle(p, u * 0.9, Color(1, 0.4, 0.7, 0.35))
-		draw_rect(Rect2(p.x - u * 0.45, p.y - u * 0.2, u * 0.9, u * 0.6), Color("#fff0f6"))
-		draw_colored_polygon(PackedVector2Array([p + Vector2(-u * 0.6, -u * 0.2), p + Vector2(0, -u * 0.75), p + Vector2(u * 0.6, -u * 0.2)]), Color("#e05a9a"))
-		_label(p + Vector2(0, u * 0.6), "Мій дім", 14, Color("#ffc4e1"), false)
-	var L := Estate.land()
-	if not L.is_empty():
-		var B: Dictionary = wd.baronies[int(L.barony)]
-		var p := Vector2(B.x - 1.4, B.y - 0.6) * cell
 		var u := cell * k * 0.9
-		draw_line(p + Vector2(0, u * 0.6), p + Vector2(0, -u * 0.8), Color(0.3, 0.2, 0.1), u * 0.1)
-		draw_colored_polygon(PackedVector2Array([p + Vector2(0, -u * 0.8), p + Vector2(u * 0.8, -u * 0.55), p + Vector2(0, -u * 0.3)]), Color("#e05a9a"))
-		_label(p + Vector2(0, u * 0.8), L.name, 14, Color("#ffc4e1"), false)
+		draw_circle(p, u * (1.0 + 0.08 * sin(t * 3.0)), Color(1, 0.4, 0.7, 0.35))
+		draw_rect(Rect2(p.x - u * 0.45, p.y - u * 0.2, u * 0.9, u * 0.6), Color("#fff0f6"))
+		draw_rect(Rect2(p.x - u * 0.12, p.y + u * 0.1, u * 0.24, u * 0.3), Color("#8a4a2a"))
+		draw_colored_polygon(PackedVector2Array([p + Vector2(-u * 0.6, -u * 0.2), p + Vector2(0, -u * 0.75), p + Vector2(u * 0.6, -u * 0.2)]), Color("#e05a9a"))
+		_label(p + Vector2(0, u * 0.6), "🏠 Мій дім", 14, Color("#ffc4e1"), false)
+	# v0.32: власні поселення — справжні точки на мапі
+	for T in Domain.towns():
+		var p := Vector2(float(T.x) + 0.5, float(T.y) + 0.5) * cell
+		if not view_rect.grow(cell * 6).has_point(p):
+			continue
+		var tier := int(T.tier)
+		var u := cell * k * (0.9 + 0.15 * tier)
+		draw_circle(p, u * (1.25 + 0.08 * sin(t * 2.5)), Color(1, 0.45, 0.75, 0.28))
+		draw_arc(p, u * 1.25, 0, TAU, 28, Color("#ff8fc8"), 1.5 / maxf(zoom, 0.2), true)
+		if tier >= 2:
+			_tower(p + Vector2(-u * 0.45, 0), u * 0.42, u * 1.0, Color("#d9d2c4"), Color("#e05a9a"))
+			_tower(p + Vector2(u * 0.45, 0), u * 0.42, u * 1.0, Color("#d9d2c4"), Color("#e05a9a"))
+			_house(p, u * 0.7, u * 0.6, Color("#efe6d6"), Color("#b03a6a"))
+		else:
+			_house(p + Vector2(-u * 0.35, u * 0.1), u * 0.55, u * 0.45, Color("#f4ead8"), Color("#c06a3a"))
+			_house(p + Vector2(u * 0.3, 0), u * 0.65, u * 0.55, Color("#fff0f6"), Color("#e05a9a"))
+		# прапорець
+		var fp := p + Vector2(0, -u * 1.1)
+		draw_line(fp, fp + Vector2(0, -u * 0.8), Color(0.3, 0.2, 0.1), maxf(1.0, u * 0.08))
+		draw_colored_polygon(PackedVector2Array([fp + Vector2(0, -u * 0.8), fp + Vector2(u * 0.6, -u * 0.62), fp + Vector2(0, -u * 0.44)]), Color("#e05a9a"))
+		_label(p + Vector2(0, u * 1.2), "🏰 %s" % T.name, 15, Color("#ffc4e1"), false)
 
 
 func _label(p: Vector2, text: String, px: int, col: Color, big: bool) -> void:

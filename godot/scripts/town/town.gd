@@ -47,7 +47,8 @@ const ICONS := {
 	"Оранжерея": "🌱", "Льох": "🛢️", "Садиба": "🏰", "Ферма": "🌾", "Лісопильня": "🪵", "Каменоломня": "🪨", "Корчма": "🍺",
 	"Торжок": "💰", "Каплиця Люмі": "⛪", "Казарма": "🛡️",
 	"Ліжко": "🛏️", "Камін": "🔥", "Шафа": "🚪", "Кухонна піч": "🍳", "Робочий стіл": "🗄️", "Верстак": "🔨", "Ювелірний стіл": "💍",
-	"Алхімічний стіл": "⚗️", "Колиска": "👶", "Контора": "🗄️", "Погріб": "🛢️", "Курник": "🐔", "Пасіка": "🐝", "Тренувальний двір": "🎯", "Вольєр": "🐾",
+	"Алхімічний стіл": "⚗️", "Колиска": "👶", "Контора": "🗄️", "Рибальня": "🐟", "Рудня": "⛏️", "Комора": "🏚️", "Мури": "🧱",
+	"Стіл управителя": "📜", "Мапа володінь": "🗺️", "Скарбниця": "💰", "Трон": "👑", "Погріб": "🛢️", "Курник": "🐔", "Пасіка": "🐝", "Тренувальний двір": "🎯", "Вольєр": "🐾",
 }
 
 var world
@@ -102,10 +103,17 @@ func setup(w, barony: Dictionary, m := "town") -> void:
 		realm_col = Color("#c04a7a")
 		_layout_interior()
 		return
+	if mode == "manor":
+		var tr := int(Estate.land().get("tier", 0))
+		W = 16 + tr * 2
+		H = 12 + mini(tr, 2)
+		realm_col = Color("#c04a7a")
+		_layout_manor()
+		return
 	if mode == "land":
 		var tier := int(Estate.land().get("tier", 0))
-		W = 30 + tier * 6
-		H = 22 + tier * 3
+		W = 46 + tier * 8
+		H = 32 + tier * 5
 		realm_col = Color("#c9a26a")
 		_layout_land()
 		_make_props()
@@ -141,8 +149,6 @@ func _layout() -> void:
 		names.append("Шахта")
 	if int(Estate.house().get("barony", -1)) == int(b.id):
 		names.push_front("Мій дім")
-	if int(Estate.land().get("barony", -1)) == int(b.id):
-		names.push_front("Мої землі")
 	if not names.has("Гавань") and Travel.is_harbor(world.wd, b):
 		names.append("Гавань")
 	if not names.has("Маєтки") and b.type in ["town", "city", "capital", "port"]:
@@ -261,20 +267,22 @@ func _layout_land() -> void:
 	if office.end.x >= W - 1:
 		office = Rect2i(keep.position.x - 6, 2, 4, 3)
 	buildings.append({"name": "Контора", "rect": office, "door": Vector2i(office.position.x + 2, office.end.y), "wall": Color("#efe2cf")})
+	# ділянки сіткою навколо площі; центральна дорога (x≈W/2) лишається вільною
 	var slots: Array = []
-	var x := 2
-	while x + 5 < W - 1:
-		slots.append(Vector2i(x, plaza.end.y + 2))
-		x += 7
-	var y := keep.end.y + 1
-	while y + 4 < plaza.end.y + 1:
-		slots.append(Vector2i(2, y))
-		slots.append(Vector2i(W - 7, y))
-		y += 5
-	slots = slots.filter(func(s): return absi(s.x + 2 - W / 2) > 3)
+	var yy := keep.end.y + 2
+	while yy + 4 < H - 2:
+		var xx := 2
+		while xx + 5 < W - 1:
+			var r0 := Rect2i(xx, yy, 5, 4)
+			if absi(xx + 2 - W / 2) > 4 and not r0.grow(2).intersects(plaza):
+				slots.append(Vector2i(xx, yy))
+			xx += 8
+		yy += 7
+	var pc := Vector2(plaza.get_center())
+	slots.sort_custom(func(a, c): return Vector2(a).distance_to(pc) < Vector2(c).distance_to(pc))
 	var si := 0
 	for k in L.get("bld", []):
-		if si >= slots.size():
+		if si >= slots.size() or not Estate.LAND_BUILD.has(k):
 			break
 		var B: Dictionary = Estate.LAND_BUILD[k]
 		var r := Rect2i(slots[si], Vector2i(5, 4))
@@ -284,8 +292,24 @@ func _layout_land() -> void:
 			buildings.append({"name": B.name, "rect": r, "door": Vector2i(r.position.x + 2, r.end.y), "wall": Color.TRANSPARENT, "field": true})
 		else:
 			buildings.append({"name": B.name, "rect": r, "door": Vector2i(r.position.x + 2, r.end.y), "wall": Color("#efe2cf")})
+	# поля поза ділянками: що більше людей і ферм — то більше ланів на околицях
+	var nf := mini(10, 2 + int(L.get("pop", 0)) / 15 + Estate.count_bld("farm") * 2)
+	var tries0 := 0
+	while nf > 0 and tries0 < 200:
+		tries0 += 1
+		var fr := Rect2i(rng.rangei(1, W - 8), rng.rangei(keep.end.y + 1, H - 5), rng.rangei(4, 7), 3)
+		var ok0 := absi(fr.get_center().x - W / 2) > 3 + fr.size.x / 2 and not fr.grow(1).intersects(plaza)
+		for bd in buildings:
+			if fr.grow(1).intersects(bd.rect):
+				ok0 = false
+		for o in fields:
+			if fr.grow(1).intersects(o):
+				ok0 = false
+		if ok0:
+			fields.append(fr)
+			nf -= 1
 	# хати поселенців: одна на ~8 жителів
-	var nh := mini(24, int(L.get("pop", 0)) / 8 + 1)
+	var nh := mini(40, int(L.get("pop", 0)) / 8 + 1)
 	var tries := 0
 	while huts.size() < nh and tries < 400:
 		tries += 1
@@ -297,13 +321,16 @@ func _layout_land() -> void:
 		for o in huts:
 			if hr.grow(1).intersects(o):
 				ok = false
+		for o in fields:
+			if hr.grow(1).intersects(o):
+				ok = false
 		if ok:
 			huts.append(hr)
 	for i in 24:
 		var t := Vector2i(rng.rangei(1, W - 2), rng.rangei(1, H - 3))
 		if _walkable_tile(t) and absi(t.x - W / 2) > 2:
 			trees.append(t)
-	for i in mini(14, 2 + int(L.get("pop", 0)) / 6):
+	for i in mini(24, 2 + int(L.get("pop", 0)) / 6):
 		npcs.append(_make_npc(rng, false, {}))
 
 
@@ -338,6 +365,32 @@ func _layout_interior() -> void:
 		kd.kid = true
 		kd.family = true
 		npcs.append(kd)
+
+
+## v0.32: садиба у власному поселенні — повноцінний дім лорда з керуванням усіма володіннями.
+func _layout_manor() -> void:
+	gate = Vector2i(W / 2, H - 1)
+	plaza = Rect2i(W / 2 - 1, H / 2 + 1, 2, 1)
+	var add := func(name: String, r: Rect2i) -> void:
+		buildings.append({"name": name, "rect": r, "door": Vector2i(r.position.x + r.size.x / 2, r.end.y), "wall": Color.WHITE})
+	add.call("Ліжко", Rect2i(1, 3, 3, 3))
+	add.call("Шафа", Rect2i(4, 2, 2, 2))
+	add.call("Камін", Rect2i(W / 2 - 1, 1, 3, 2))
+	add.call("Мапа володінь", Rect2i(W - 6, 1, 3, 2))
+	add.call("Скриня", Rect2i(W - 3, 3, 2, 1))
+	add.call("Кухонна піч", Rect2i(W - 3, 6, 2, 2))
+	add.call("Стіл управителя", Rect2i(W / 2 - 2, H / 2 - 1, 4, 2))
+	add.call("Скарбниця", Rect2i(1, H - 4, 3, 2))
+	if int(Domain.st().title) >= 1:
+		add.call("Трон", Rect2i(W - 5, H - 4, 3, 2))
+	var rng := Rng.new((int(b.id) * 37 + 9) & Rng.M32)
+	var fam := Family.st()
+	if not fam.spouse.is_empty():
+		var sp := _make_npc(rng, false, {})
+		sp.name = str(fam.spouse.name)
+		sp.female = bool(fam.spouse.get("female", true))
+		sp.family = true
+		npcs.append(sp)
 
 
 ## Реквізит: ліхтарі вздовж дороги й на площі, лавки, клумби, бочки й ящики біля будівель, вози.
@@ -394,7 +447,7 @@ func _ready() -> void:
 	hero = Hero.new()
 	hero.cell = TILE * 0.85
 	add_child(hero)
-	hero.position = (Vector2(gate) + Vector2(0.5, -1.5)) * TILE
+	hero.position = _safe_spawn((Vector2(gate) + Vector2(0.5, -1.5)) * TILE)
 	daylight = CanvasModulate.new()
 	add_child(daylight)
 	cam = Camera2D.new()
@@ -461,6 +514,7 @@ func _process(delta: float) -> void:
 	var dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if dir != Vector2.ZERO:
 		_path.clear()
+		unstick()
 	elif not _path.is_empty():
 		var tp: Vector2 = _path[0]
 		if (tp - hero.position).length() < 6:
@@ -527,7 +581,14 @@ func _update_near() -> void:
 		"npc":
 			txt = "E — поговорити" + ((" з %s" % _near.n.h.name) if _near.n.hero else "")
 		"gate":
-			txt = "E — вийти з поселення" if mode == "town" else ("E — вийти на подвір'я" if mode == "interior" else "E — повернутися в %s" % b.name)
+			if mode == "town" or (mode == "land" and b.has("own")):
+				txt = "E — вийти з поселення"
+			elif mode == "interior":
+				txt = "E — вийти на подвір'я"
+			elif mode == "manor":
+				txt = "E — вийти на вулицю"
+			else:
+				txt = "E — повернутися в %s" % b.name
 	world.hud.set_prompt(txt)
 	map_layer.highlight = _near.b.name if _near.get("kind", "") == "building" else ""
 
@@ -586,6 +647,9 @@ func interact() -> void:
 			if mode == "home" and _near.b.name == "Дім":
 				world.enter_place.call_deferred(b, "interior")
 				return
+			if mode == "land" and _near.b.name == "Садиба":
+				world.enter_place.call_deferred(b, "manor")
+				return
 			world.hud.open_service(b, _near.b.name)
 
 
@@ -601,12 +665,14 @@ func _walkable_tile(t: Vector2i) -> bool:
 	if t.x < 0 or t.y < 0 or t.x >= W or t.y >= H:
 		return false
 	for bd in buildings:
+		if bd.get("field", false):
+			continue  # грядки й лани — ходити можна, вони не заважають
 		if bd.rect.has_point(t):
 			return false
 	for hr in huts:
 		if hr.has_point(t):
 			return false
-	if mode == "interior" and t.y < 3 and not (t.y == 2 and false):
+	if (mode == "interior" or mode == "manor") and t.y < 3:
 		return false
 	if walled and (t.x == 0 or t.x == W - 1 or t.y == 0):
 		return false
@@ -615,13 +681,31 @@ func _walkable_tile(t: Vector2i) -> bool:
 
 func _free(pos: Vector2) -> bool:
 	var c := Vector2(plaza.get_center()) * TILE
-	if mode != "interior" and pos.distance_to(c) < TILE * (1.1 if mode != "home" else 0.75):
+	if mode != "interior" and mode != "manor" and pos.distance_to(c) < TILE * (1.1 if mode != "home" else 0.75):
 		return false  # фонтан / криниця
 	for o in [Vector2(-HERO_R, -HERO_R * 0.5), Vector2(HERO_R, -HERO_R * 0.5), Vector2(-HERO_R, HERO_R * 0.5), Vector2(HERO_R, HERO_R * 0.5)]:
 		var t := Vector2i(floori((pos.x + o.x) / TILE), floori((pos.y + o.y) / TILE))
 		if not _walkable_tile(t):
 			return false
 	return true
+
+
+## Якщо точка появи потрапила в меблі чи будівлю — шукаємо найближче вільне місце (щоб не застрягти).
+func _safe_spawn(pos: Vector2) -> Vector2:
+	if _free(pos):
+		return pos
+	for r in range(1, 12):
+		for k in 16:
+			var q := pos + Vector2.from_angle(k * TAU / 16.0) * r * TILE * 0.5
+			if _free(q):
+				return q
+	return pos
+
+
+## Застряг (наприклад, після перебудови) — WASD усе одно виштовхне на вільне місце.
+func unstick() -> void:
+	if hero != null and not _free(hero.position):
+		hero.position = _safe_spawn(hero.position)
 
 
 func _slide(pos: Vector2, step: Vector2) -> Vector2:
@@ -662,8 +746,8 @@ class MapLayer extends Node2D:
 		var h := Game.hour_of(Game.state.minutes)
 		_night = h < 6.0 or h >= 19.0
 		t.chimneys.clear()
-		if t.mode == "interior":
-			TownArt.interior(self, t.W, t.H, T, t.buildings, _night, int(Estate.house().get("lvl", 0)))
+		if t.mode == "interior" or t.mode == "manor":
+			TownArt.interior(self, t.W, t.H, T, t.buildings, _night, int(Estate.house().get("lvl", 0)) if t.mode == "interior" else 3 + mini(1, int(Estate.land().get("tier", 0)) / 2))
 			for bd in t.buildings:
 				if highlight == bd.name:
 					var r0 := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
@@ -849,7 +933,7 @@ class AnimLayer extends Node2D:
 				var fp := Vector2(r.end.x + 13, r.end.y - 14)
 				draw_circle(fp, 7 + 2 * sin(tm * 12), Color(1, 0.5, 0.1, 0.7))
 				draw_circle(fp, 4, Color(1, 0.9, 0.4))
-			elif bd.name == "Камін" and t.mode == "interior":
+			elif bd.name == "Камін" and (t.mode == "interior" or t.mode == "manor"):
 				var r2 := Rect2(Vector2(bd.rect.position) * T, Vector2(bd.rect.size) * T)
 				var c := Vector2(r2.get_center().x, r2.end.y - 8)
 				for f in 5:

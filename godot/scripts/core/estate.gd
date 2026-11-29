@@ -66,10 +66,10 @@ const PROFS := {"smith": "Ковальство", "alchemy": "Алхімія", "f
 	"fishing": "Рибальство", "herbalism": "Травництво", "cooking": "Кулінарія", "jewel": "Ювелірство"}
 
 const LAND_TIERS := [
-	{"name": "Хутір", "lots": 3, "cap": 25, "cost": 1500, "rank": 2, "desc": "Кілька хат, курка й мрія."},
-	{"name": "Маєток", "lots": 5, "cap": 60, "cost": 4000, "rank": 3, "desc": "Є паркан. Паркан — це вже статус."},
-	{"name": "Фортеця", "lots": 7, "cap": 140, "cost": 10000, "rank": 4, "desc": "Мури, вежі й власний прапор."},
-	{"name": "Замок", "lots": 10, "cap": 320, "cost": 25000, "rank": 5, "desc": "Королі починають надсилати листівки."},
+	{"name": "Хутір", "lots": 4, "cap": 30, "cost": 1500, "rank": 2, "desc": "Кілька хат, курка й мрія."},
+	{"name": "Маєток", "lots": 7, "cap": 70, "cost": 4000, "rank": 3, "desc": "Є паркан. Паркан — це вже статус."},
+	{"name": "Фортеця", "lots": 10, "cap": 160, "cost": 10000, "rank": 4, "desc": "Мури, вежі й власний прапор."},
+	{"name": "Замок", "lots": 13, "cap": 360, "cost": 25000, "rank": 5, "desc": "Королі починають надсилати листівки."},
 ]
 
 const LAND_BUILD := {
@@ -79,7 +79,12 @@ const LAND_BUILD := {
 	"tavern": {"name": "Корчма", "icon": "🍺", "gold": 300, "wood": 20, "stone": 5, "desc": "+6 золота щодня, поселенці приходять охочіше"},
 	"market": {"name": "Торжок", "icon": "💰", "gold": 400, "wood": 25, "stone": 15, "desc": "+10 золота щодня"},
 	"chapel": {"name": "Каплиця Люмі", "icon": "⛪", "gold": 350, "wood": 15, "stone": 20, "desc": "Жителі щасливіші — швидше росте населення"},
-	"barracks": {"name": "Казарма", "icon": "🛡️", "gold": 500, "wood": 30, "stone": 30, "desc": "Ополчення відбиває набіги"},
+	"barracks": {"name": "Казарма", "icon": "🛡️", "gold": 500, "wood": 30, "stone": 30, "desc": "Гарнізон до 10 ополченців: відбиває набіги, з нього збирають загони"},
+	"fishery": {"name": "Рибальня", "icon": "🐟", "gold": 180, "wood": 10, "stone": 0, "need": "water", "desc": "+їжа з річки чи моря (потрібна вода поруч)"},
+	"mine": {"name": "Рудня", "icon": "⛏️", "gold": 450, "wood": 20, "stone": 10, "need": "hills", "desc": "+руда щодня (потрібні пагорби чи гори поруч)"},
+	"smithy": {"name": "Кузня", "icon": "⚒️", "gold": 380, "wood": 15, "stone": 15, "desc": "Перековує руду на золото: +6 💰 за кожну руду"},
+	"granary": {"name": "Комора", "icon": "🏚️", "gold": 220, "wood": 20, "stone": 5, "desc": "+300 до запасу їжі, хліб не пропадає"},
+	"walls": {"name": "Мури", "icon": "🧱", "gold": 600, "wood": 10, "stone": 50, "desc": "+8 до оборони й +5 гарнізону"},
 }
 
 
@@ -205,9 +210,12 @@ static func read_book(id: String, wd = null) -> String:
 	return ""
 
 
+## v0.32: поточне власне поселення (див. Domain). Старі сейви мігрує Domain.migrate.
 static func land() -> Dictionary:
 	var l = Game.state.get("land")
-	return l if l is Dictionary else {}
+	if l is Dictionary and not l.is_empty() and Game.world != null:
+		Domain.migrate(Game.world)
+	return Domain.cur()
 
 
 static func profs() -> Dictionary:
@@ -424,19 +432,15 @@ static func forge(ore: String, slot: String) -> Dictionary:
 # ---------------------------------------------------------------- lands
 
 static func buy_land(b: Dictionary) -> String:
-	var p := Player.ensure(Game.state)
 	var g := Guild.state()
 	var T: Dictionary = LAND_TIERS[0]
-	if not land().is_empty():
-		return "У тебе вже є землі."
+	if not Domain.towns().is_empty():
+		return "У тебе вже є землі. Нові поселення засновують у маєтку (керування володіннями)."
 	if Guild.rank_i(g) < int(T.rank):
 		return "Корона дарує землі лише авантюристам рангу %s і вище." % Guild.RANKS[int(T.rank)]
-	if int(p.gold) < int(T.cost):
-		return "Потрібно %d 💰 мита." % int(T.cost)
-	p.gold = int(p.gold) - int(T.cost)
-	var nm: String = ["Сонячний", "Пиріжковий", "Затишний", "Люмин", "Вітряний", "Ісекайський"][int(b.id) % 6]
-	Game.state.land = {"barony": int(b.id), "tier": 0, "pop": 6, "food": 40, "wood": 10, "stone": 0, "gold": 0, "incoming": 0, "cool": -1, "bld": [], "name": nm}
-	return ""
+	if Game.world == null:
+		return "Світ ще не готовий."
+	return Domain.found(Game.world, Vector2i(int(b.x), int(b.y)))
 
 
 static func upgrade_land() -> String:
@@ -452,6 +456,7 @@ static func upgrade_land() -> String:
 	p.gold = int(p.gold) - int(T.cost)
 	L.stone = int(L.stone) - 20 * (int(L.tier) + 1)
 	L.tier = int(L.tier) + 1
+	Domain.add_merit(8 + 4 * int(L.tier))
 	return ""
 
 
@@ -463,6 +468,12 @@ static func build_land(key: String) -> String:
 	var L := land()
 	var p := Player.ensure(Game.state)
 	var B: Dictionary = LAND_BUILD[key]
+	if B.has("need") and Game.world != null:
+		var m := Domain.terrain_mix(Game.world, L)
+		if B.need == "water" and int(m.water) < 3:
+			return "Рибальні потрібна вода поруч — а тут хіба що калюжа."
+		if B.need == "hills" and int(m.hills) + int(m.mount) < 4:
+			return "Рудню будують біля пагорбів чи гір. Тут руда хіба в казках."
 	if L.bld.size() >= int(LAND_TIERS[int(L.tier)].lots):
 		return "Усі ділянки зайняті — розшир землі."
 	if int(p.gold) < int(B.gold) or int(L.wood) < int(B.wood) or int(L.stone) < int(B.stone):
@@ -488,40 +499,9 @@ static func invite_settlers() -> String:
 	return "Глашатаї рознесли звістку! Скоро прийде ~%d поселенців." % n
 
 
-## Щоденний хід землі. Повертає новини (масив рядків).
+## Щоденний хід усіх власних поселень і загонів (v0.32 — Domain). Повертає новини.
 static func land_daily(pol: Politics) -> Array:
-	var L := land()
-	if L.is_empty():
-		return []
-	var news: Array = []
-	var T: Dictionary = LAND_TIERS[int(L.tier)]
-	var pop := int(L.pop)
-	L.food = int(L.food) + 20 + 35 * count_bld("farm") - pop
-	L.wood = int(L.wood) + 4 * count_bld("sawmill")
-	L.stone = int(L.stone) + 3 * count_bld("quarry")
-	L.gold = mini(5000, int(L.gold) + int(pop * 0.4) + 6 * count_bld("tavern") + 10 * count_bld("market"))
-	if int(L.incoming) > 0 and pop < int(T.cap):
-		var arrive := mini(int(L.incoming), randi_range(1, 3 + count_bld("chapel")))
-		arrive = mini(arrive, int(T.cap) - pop)
-		L.incoming = int(L.incoming) - arrive
-		L.pop = pop + arrive
-	elif int(L.food) > 60 and pop < int(T.cap) and randf() < 0.15 + 0.1 * count_bld("chapel"):
-		L.pop = pop + 1
-	if int(L.food) < 0:
-		L.food = 0
-		L.pop = maxi(1, int(L.pop) - 1)
-		if randf() < 0.3:
-			news.append("🍞 На твоїх землях голод! Поселенці тікають. Збудуй ферму.")
-	var B: Dictionary = pol.wd.baronies[int(L.barony)]
-	if pol.is_demon(int(B.get("occ", -1))) or (int(B.get("occ", -1)) >= 0 and randf() < 0.3):
-		if count_bld("barracks") > 0 and randf() < 0.7:
-			if randf() < 0.2:
-				news.append("🛡️ Ополчення твоїх земель відбило набіг!")
-		else:
-			L.pop = maxi(1, int(int(L.pop) * 0.9))
-			L.gold = int(int(L.gold) * 0.7)
-			news.append("🔥 Ворог грабує твої землі! Населення й казна страждають.")
-	return news
+	return Domain.daily(pol)
 
 
 static func collect_land() -> int:

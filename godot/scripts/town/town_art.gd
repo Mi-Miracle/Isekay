@@ -449,6 +449,23 @@ static func furniture_piece(ci: CanvasItem, r: Rect2, name: String, T: float, ni
 			ci.draw_rect(Rect2(r.position + Vector2(4, T * 0.9), Vector2(r.size.x - 8, r.size.y - T * 0.9 - 4)), Color("#c04a7a"))
 			for i in 4:
 				ci.draw_line(r.position + Vector2(6, T * 1.1 + i * 9), r.position + Vector2(r.size.x - 6, T * 1.1 + i * 9), Color("#a03a66"), 1.5)
+		"Скарбниця":
+			ci.draw_rect(r, Color("#6a4a2a"))
+			ci.draw_rect(Rect2(r.position, Vector2(r.size.x, r.size.y * 0.38)), Color("#8a6a3a"))
+			for i in 5:
+				ci.draw_circle(r.position + Vector2(r.size.x * (0.2 + i * 0.15), r.size.y * 0.15), 5, Color("#ffd36e"))
+			ci.draw_rect(r, Color("#3a2414"), false, 2)
+		"Мапа володінь":
+			ci.draw_rect(r, Color("#5a3a22"))
+			ci.draw_rect(r.grow(-4), Color("#e8d8b0"))
+			ci.draw_colored_polygon(PackedVector2Array([r.position + Vector2(r.size.x * 0.2, r.size.y * 0.7), r.position + Vector2(r.size.x * 0.35, r.size.y * 0.25), r.position + Vector2(r.size.x * 0.7, r.size.y * 0.3), r.position + Vector2(r.size.x * 0.8, r.size.y * 0.75)]), Color("#9ac46a"))
+			for i in 3:
+				ci.draw_circle(r.position + Vector2(r.size.x * (0.35 + i * 0.15), r.size.y * (0.45 + 0.08 * (i % 2))), 3, Color("#e05a9a"))
+		"Трон":
+			ci.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.15, 0), Vector2(r.size.x * 0.7, r.size.y * 0.75)), Color("#c9a24a"))
+			ci.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.25, r.size.y * 0.12), Vector2(r.size.x * 0.5, r.size.y * 0.5)), Color("#a02a4a"))
+			ci.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.05, r.size.y * 0.55), Vector2(r.size.x * 0.9, r.size.y * 0.3)), Color("#b08a3a"))
+			ci.draw_circle(r.position + Vector2(r.size.x * 0.5, r.size.y * 0.05), 5, Color("#ffe27a"))
 		"Скриня":
 			ci.draw_rect(r, Color("#8a5a2b"))
 			ci.draw_rect(Rect2(r.position, Vector2(r.size.x, r.size.y * 0.38)), Color("#a8743a"))
@@ -467,7 +484,7 @@ static func furniture_piece(ci: CanvasItem, r: Rect2, name: String, T: float, ni
 			ci.draw_circle(r.position + Vector2(r.size.x * 0.3, r.size.y * 0.22), 6, Color("#3a3a40"))
 			ci.draw_circle(r.position + Vector2(r.size.x * 0.7, r.size.y * 0.22), 6, Color("#3a3a40"))
 			ci.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.6, -10), Vector2(12, 10)), Color("#8a8478"))
-		"Робочий стіл":
+		"Робочий стіл", "Стіл управителя":
 			ci.draw_rect(Rect2(r.position + Vector2(0, r.size.y * 0.2), Vector2(r.size.x, r.size.y * 0.55)), Color("#8a5a2e"))
 			ci.draw_rect(Rect2(r.position + Vector2(0, r.size.y * 0.2), Vector2(r.size.x, 4)), Color("#a8743a"))
 			ci.draw_circle(r.get_center() + Vector2(-8, -2), 5, Color("#f4ead8"))

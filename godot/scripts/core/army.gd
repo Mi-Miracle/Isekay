@@ -32,9 +32,9 @@ static func cap(p: Dictionary) -> int:
 	var c := 20 + 3 * int(p.lvl)
 	if not Lords.st().knight.is_empty():
 		c += 40
-	var L := Estate.land()
-	if not L.is_empty():
-		c += 30 * (int(L.get("tier", 0)) + 1)
+	for t in Domain.towns():
+		c += 20 * (int(t.get("tier", 0)) + 1)
+	c += 40 * int(Domain.st().title)
 	return c
 
 
@@ -107,6 +107,9 @@ static func hostile(pol: Politics, a: Dictionary) -> bool:
 	for r in Lords.st().knight:
 		if pol.at_war(int(r), int(a.realm)):
 			return true
+	var sd := Domain.side()
+	if sd >= 0 and sd != int(a.realm) and pol.at_war(sd, int(a.realm)):
+		return true
 	return false
 
 
@@ -147,6 +150,7 @@ static func attack(p: Dictionary, pol: Politics, a: Dictionary, rng: RandomNumbe
 	var day := int(pol.P.day)
 	if win:
 		st().wins = int(st().wins) + 1
+		Domain.add_merit(3 + (5 if destroyed else 0))
 		gold = int(killed * (0.6 if pol.is_demon(int(a.realm)) else 0.4) * (1.0 + Origin.mul(p, "gold")))
 		fame = 5 + killed / 60
 		p.gold = int(p.gold) + gold

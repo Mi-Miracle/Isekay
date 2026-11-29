@@ -61,6 +61,12 @@ static func goals(wd: WorldData) -> Array:
 		out.append({"name": ("Повернутися до двору: %s" if ready else "%s") % q.name, "cell": Vector2i(b3.x, b3.y) if ready else Vector2i(-1, -1), "done": ready})
 	for pin in st().pins:
 		out.append({"name": "📍 %s" % pin[2], "cell": Vector2i(int(pin[0]), int(pin[1])), "done": false, "pin": true})
+	for T in Domain.towns():
+		out.append({"name": "🏰 Мої землі: %s" % T.name, "cell": Vector2i(int(T.x), int(T.y)), "done": false})
+	var h := Estate.house()
+	if not h.is_empty():
+		var HB: Dictionary = wd.baronies[int(h.barony)]
+		out.append({"name": "🏠 Мій дім (%s)" % HB.name, "cell": Vector2i(HB.x, HB.y), "done": false})
 	return out
 
 

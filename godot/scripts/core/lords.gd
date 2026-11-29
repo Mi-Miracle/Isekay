@@ -302,6 +302,7 @@ static func turn_in(l: Dictionary) -> Array:
 			p.ore[q.target] = int(p.ore[q.target]) - int(q.need)
 		s.active.erase(q)
 		s.done = int(s.done) + 1
+		Domain.add_merit(4)
 		p.gold = int(p.gold) + int(q.gold)
 		var ups := Player.add_xp(p, int(q.xp))
 		var g := Guild.state()

@@ -873,16 +873,29 @@ class MiniMarks extends Control:
 			draw_line(hc * k, tgt * k, Color(1, 0.85, 0.4, 0.6), 1.0)
 			draw_circle(tgt * k, 3, Color(1, 0.85, 0.4))
 		var t := Time.get_ticks_msec() / 1000.0
+		for T in Domain.towns():
+			draw_circle(Vector2(float(T.x) + 0.5, float(T.y) + 0.5) * k, 3.5, Color("#e05a9a"))
+		var h := Estate.house()
+		if not h.is_empty():
+			var HB: Dictionary = hud.world.wd.baronies[int(h.barony)]
+			draw_rect(Rect2(Vector2(HB.x, HB.y) * k - Vector2(3, 3), Vector2(6, 6)), Color("#ff8fc8"))
 		draw_circle(hc * k, 5 + sin(t * 4.0), Color(1, 0.45, 0.75, 0.5))
 		draw_circle(hc * k, 3, Color.WHITE)
 
 
-## Велика мапа світу (M): розвідані землі, назви столиць, герой. Клік — прокласти шлях.
+## Велика мапа світу (M): розвідані землі, назви столиць, герой, твій дім і поселення.
+## v0.32: наближення коліщатком (до курсора) і +/−, перетягування ЛКМ, H — до дому, 0 — уся мапа.
 class WorldMapView extends Control:
 	var hud: Hud
+	var _clip: Control
 	var _tex: TextureRect
 	var _marks: Control
 	var _info: Label
+	var zoom := 1.0
+	var off := Vector2.ZERO
+	var _drag := false
+	var _press := Vector2.ZERO
+	var _press_on := false
 
 	func _ready() -> void:
 		var v := VBoxContainer.new()
@@ -895,54 +908,160 @@ class WorldMapView extends Control:
 		var t := Game.make_label("Мапа Дивосвіту", 40, Game.C_GOLD, 10, Game.title_font)
 		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		v.add_child(t)
-		var ar := AspectRatioContainer.new()
-		ar.ratio = float(Defs.W) / Defs.H
-		ar.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		v.add_child(ar)
+		_clip = Control.new()
+		_clip.clip_contents = true
+		_clip.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_clip.mouse_filter = Control.MOUSE_FILTER_STOP
+		_clip.gui_input.connect(_on_input)
+		_clip.resized.connect(_layout)
+		v.add_child(_clip)
 		_tex = TextureRect.new()
 		_tex.texture = hud.minimap.texture
 		_tex.material = hud.minimap.material
 		_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		_tex.stretch_mode = TextureRect.STRETCH_SCALE
 		_tex.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		_tex.gui_input.connect(_on_input)
-		ar.add_child(_tex)
+		_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_clip.add_child(_tex)
 		_marks = Control.new()
 		_marks.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_marks.draw.connect(_draw_marks)
 		_tex.add_child(_marks)
-		_info = Game.make_label("ЛКМ — прокласти шлях · ПКМ — мітка 📍 · Tab — держави · M / Esc — закрити", 17, Color(1, 1, 1, 0.8), 4)
+		_info = Game.make_label("Коліщатко / +− — наближення · тягни ЛКМ — рух · ЛКМ — прокласти шлях · ПКМ — мітка 📍 · H — мій дім · 0 — уся мапа · Tab — держави · M / Esc — закрити", 16, Color(1, 1, 1, 0.8), 4)
 		_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(_info)
+		_layout.call_deferred()
+
+	func _base() -> Vector2:
+		var cs := _clip.size
+		var r := float(Defs.W) / Defs.H
+		return Vector2(cs.x, cs.x / r) if cs.x / r <= cs.y else Vector2(cs.y * r, cs.y)
+
+	func _layout() -> void:
+		var sz := _base() * zoom
+		var cs := _clip.size
+		# якщо мапа менша за вікно — по центру; інакше не даємо виїхати за край
+		off.x = (cs.x - sz.x) / 2.0 if sz.x <= cs.x else clampf(off.x, cs.x - sz.x, 0.0)
+		off.y = (cs.y - sz.y) / 2.0 if sz.y <= cs.y else clampf(off.y, cs.y - sz.y, 0.0)
+		_tex.position = off
+		_tex.size = sz
+
+	func _k() -> Vector2:
+		return _tex.size / Vector2(Defs.W, Defs.H)
+
+	func _cell_at(lp: Vector2) -> Vector2i:
+		return Vector2i((lp - _tex.position) / _k())
+
+	func zoom_at(lp: Vector2, f: float) -> void:
+		var nz := clampf(zoom * f, 1.0, 12.0)
+		var mp := (lp - _tex.position) / _k()
+		zoom = nz
+		var k2 := _base() * zoom / Vector2(Defs.W, Defs.H)
+		off = lp - mp * k2
+		_layout()
+
+	func center_on(c: Vector2, z := -1.0) -> void:
+		if z > 0:
+			zoom = z
+		var k2 := _base() * zoom / Vector2(Defs.W, Defs.H)
+		off = _clip.size / 2.0 - c * k2
+		_layout()
 
 	func _process(_d: float) -> void:
 		_marks.queue_redraw()
 
 	func _on_input(e: InputEvent) -> void:
-		var k := _tex.size / Vector2(Defs.W, Defs.H)
 		if e is InputEventMouseMotion:
-			var c := Vector2i(e.position / k)
-			_info.text = hud.world.describe_cell(c)
-		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
-			hud.toast(Nav.toggle_pin(Vector2i(e.position / k)), Game.C_ACCENT2)
-			return
-		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-			var c := Vector2i(e.position / k)
-			if hud.world.go_to_cell(c):
-				hud.close_overlay()
-				hud.toast("Шлях прокладено. Вперед!", Game.C_ACCENT2)
+			if _press_on and (e.position - _press).length() > 6.0:
+				_drag = true
+			if _drag:
+				off += e.relative
+				_layout()
 			else:
-				hud.toast("Туди пішки не дійти (поки що).", Color("#ffb3b3"))
+				_info.text = hud.world.describe_cell(_cell_at(e.position))
+			return
+		if e is InputEventMouseButton:
+			if e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP:
+				zoom_at(e.position, 1.2)
+			elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				zoom_at(e.position, 1.0 / 1.2)
+			elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+				hud.toast(Nav.toggle_pin(_cell_at(e.position)), Game.C_ACCENT2)
+			elif e.button_index == MOUSE_BUTTON_LEFT:
+				if e.pressed:
+					_press = e.position
+					_press_on = true
+					_drag = false
+				else:
+					_press_on = false
+					if _drag:
+						_drag = false
+						return
+					var c := _cell_at(e.position)
+					if hud.world.town != null or hud.world.dungeon != null:
+						hud.toast("Шлях прокладають з мапи світу — спершу вийди назовні.", Color(1, 1, 1, 0.8))
+					elif hud.world.go_to_cell(c):
+						hud.close_overlay()
+						hud.toast("Шлях прокладено. Вперед!", Game.C_ACCENT2)
+					else:
+						hud.toast("Туди пішки не дійти (поки що).", Color("#ffb3b3"))
 
 	func _unhandled_input(e: InputEvent) -> void:
-		if e is InputEventKey and e.pressed and not e.echo:
-			if e.keycode == KEY_M or e.keycode == KEY_ESCAPE:
-				get_viewport().set_input_as_handled()
-				hud.close_overlay()
-			elif e.keycode == KEY_TAB:
-				get_viewport().set_input_as_handled()
-				hud.world.toggle_realms()
+		if e is InputEventKey and e.pressed:
+			match e.keycode:
+				KEY_M, KEY_ESCAPE:
+					if not e.echo:
+						get_viewport().set_input_as_handled()
+						hud.close_overlay()
+				KEY_TAB:
+					if not e.echo:
+						get_viewport().set_input_as_handled()
+						hud.world.toggle_realms()
+				KEY_EQUAL, KEY_KP_ADD:
+					get_viewport().set_input_as_handled()
+					zoom_at(_clip.size / 2.0, 1.25)
+				KEY_MINUS, KEY_KP_SUBTRACT:
+					get_viewport().set_input_as_handled()
+					zoom_at(_clip.size / 2.0, 0.8)
+				KEY_0, KEY_KP_0:
+					get_viewport().set_input_as_handled()
+					zoom = 1.0
+					_layout()
+				KEY_H:
+					get_viewport().set_input_as_handled()
+					var hc = _home_cell()
+					if hc != null:
+						center_on(hc, maxf(zoom, 4.0))
+					else:
+						hud.toast("Дому й земель ще немає.", Color(1, 1, 1, 0.8))
+				KEY_LEFT, KEY_A:
+					get_viewport().set_input_as_handled()
+					off.x += 60
+					_layout()
+				KEY_RIGHT, KEY_D:
+					get_viewport().set_input_as_handled()
+					off.x -= 60
+					_layout()
+				KEY_UP, KEY_W:
+					get_viewport().set_input_as_handled()
+					off.y += 60
+					_layout()
+				KEY_DOWN, KEY_S:
+					get_viewport().set_input_as_handled()
+					off.y -= 60
+					_layout()
+
+	func _home_cell():
+		var h := Estate.house()
+		if not h.is_empty():
+			var B: Dictionary = hud.world.wd.baronies[int(h.barony)]
+			return Vector2(B.x + 0.5, B.y + 0.5)
+		var ts := Domain.towns()
+		if not ts.is_empty():
+			return Vector2(float(ts[0].x) + 0.5, float(ts[0].y) + 0.5)
+		return null
 
 	func _draw_marks() -> void:
 		var wd: WorldData = hud.world.wd
@@ -961,8 +1080,14 @@ class WorldMapView extends Control:
 				_marks.draw_string(font, p + Vector2(7, 5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
 			elif b.type == "city":
 				_marks.draw_circle(p, 3, Color.WHITE)
+				if zoom >= 2.0:
+					_marks.draw_string_outline(font, p + Vector2(5, 4), str(b.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0.1, 0.03, 0.15))
+					_marks.draw_string(font, p + Vector2(5, 4), str(b.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 			else:
-				_marks.draw_circle(p, 1.6, Color(1, 1, 1, 0.7))
+				_marks.draw_circle(p, 1.6 * minf(2.0, sqrt(zoom)), Color(1, 1, 1, 0.7))
+				if zoom >= 4.0:
+					_marks.draw_string_outline(font, p + Vector2(4, 4), str(b.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 3, Color(0.1, 0.03, 0.15))
+					_marks.draw_string(font, p + Vector2(4, 4), str(b.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.85))
 		var hc: Vector2 = hud.world.hero_cell() * k
 		var t := Time.get_ticks_msec() / 1000.0
 		_marks.draw_circle(hc, 9 + 2 * sin(t * 4.0), Color(1, 0.45, 0.75, 0.45))
@@ -980,6 +1105,28 @@ class WorldMapView extends Control:
 		if not tg.is_empty() and Vector2i(tg.cell).x >= 0:
 			var gp := (Vector2(tg.cell) + Vector2(0.5, 0.5)) * k
 			_marks.draw_arc(gp, 9 + 2 * sin(t * 5.0), 0, TAU, 24, Color("#ffe27a"), 2.5)
+		# v0.32: дім, власні поселення й загони
+		var own: Array = []
+		var h := Estate.house()
+		if not h.is_empty():
+			var HB: Dictionary = wd.baronies[int(h.barony)]
+			own.append([Vector2(HB.x + 0.5, HB.y + 0.5), "🏠 Мій дім", Color("#ff8fc8")])
+		for T in Domain.towns():
+			own.append([Vector2(float(T.x) + 0.5, float(T.y) + 0.5), "🏰 %s" % T.name, Color("#ffc4e1")])
+		for o in own:
+			var op: Vector2 = o[0] * k
+			_marks.draw_circle(op, 10 + 2 * sin(t * 3.0), Color(1, 0.4, 0.7, 0.35))
+			_marks.draw_circle(op, 6, Color("#e05a9a"))
+			_marks.draw_circle(op, 3, Color.WHITE)
+			_marks.draw_string_outline(font, op + Vector2(9, -6), o[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0.1, 0.03, 0.15))
+			_marks.draw_string(font, op + Vector2(9, -6), o[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, o[2])
+		for bd in Domain.st().bands:
+			var bp := Vector2(float(bd.x), float(bd.y)) * k
+			_marks.draw_line(bp, bp + Vector2(0, -14), Color.WHITE, 2.0)
+			_marks.draw_colored_polygon(PackedVector2Array([bp + Vector2(0, -14), bp + Vector2(10, -11), bp + Vector2(0, -8)]), Color("#e05a9a"))
+			if zoom >= 2.0:
+				_marks.draw_string_outline(font, bp + Vector2(6, 4), "⚑ " + str(bd.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0.1, 0.03, 0.15))
+				_marks.draw_string(font, bp + Vector2(6, 4), "⚑ " + str(bd.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#ffc4e1"))
 
 
 # ---------------------------------------------------------------- chronicle & kingdoms
@@ -1632,7 +1779,23 @@ func open_service(b: Dictionary, name: String) -> void:
 			open_stash(b)
 		"Ліжко":
 			world.rest_until_morning()
-			toast(Estate.sleep_home(), Color("#c9e4ff"), 5.0)
+			if world.town != null and world.town.mode == "manor":
+				var ps := Player.ensure(Game.state)
+				ps.hp = Player.max_hp(ps)
+				ps.mp = Player.max_mp(ps)
+				toast("Ти виспався(лась) у панському ліжку. Слуги шепочуть: «Хай спить, вчора загони водив(ла)».", Color("#c9e4ff"), 5.0)
+			else:
+				toast(Estate.sleep_home(), Color("#c9e4ff"), 5.0)
+			set_player(Player.short(Player.ensure(Game.state)))
+		"Стіл управителя":
+			open_domain("towns")
+		"Трон":
+			open_domain("title")
+		"Мапа володінь":
+			open_world_map()
+		"Скарбниця":
+			var g := Domain.collect([int(Estate.land().get("id", -1))]) + Domain.collect_treasury()
+			toast("💰 Скарбник висипав на стіл %d монет. Пересчитав двічі. Каже, одна фальшива — мабуть, Люмі." % g, Game.C_GOLD, 5.0)
 			set_player(Player.short(Player.ensure(Game.state)))
 		"Камін":
 			var pp := Player.ensure(Game.state)
@@ -1653,12 +1816,15 @@ func open_service(b: Dictionary, name: String) -> void:
 			open_lab(b)
 		"Кухня":
 			open_kitchen(b)
-		"Ферма", "Лісопильня", "Каменоломня", "Корчма", "Торжок", "Каплиця Люмі", "Казарма":
+		"Ферма", "Лісопильня", "Каменоломня", "Корчма", "Торжок", "Каплиця Люмі", "Казарма", "Рибальня", "Рудня", "Комора", "Мури":
 			var LB: Dictionary = {}
 			for k in Estate.LAND_BUILD:
 				if Estate.LAND_BUILD[k].name == name:
 					LB = Estate.LAND_BUILD[k]
-			_simple_panel("%s %s" % [LB.get("icon", ""), name], "%s\nКерувати всім — у Садибі." % LB.get("desc", ""), b)
+			if name == "Рудня" and not Estate.land().is_empty():
+				toast(Domain.take_ore(Estate.land()), Game.C_GOLD, 5.0)
+				return
+			_simple_panel("%s %s" % [LB.get("icon", ""), name], "%s\nКерувати всім — у Садибі (стіл управителя), будувати — у Конторі." % LB.get("desc", ""), b)
 		"Маєтки":
 			open_estate_agent(b)
 		"Стайня":
@@ -1976,7 +2142,7 @@ func open_sell(b: Dictionary) -> void:
 	var p := Player.ensure(Game.state)
 	var pv := _vbox_panel("💰 Скупщик · ринок %s" % b.name, 980)
 	var v: VBoxContainer = pv[1]
-	_info(v, "Скупщик примружується: «Беру все. Плачу чесно — 40% ціни. Ну, майже чесно.» · 💰 %d · сумка %d/%d" % [int(p.gold), p.bag.size(), Player.bag_max(p)], 16, Color("#ffd6ec"))
+	_info(v, "Скупщик примружується: «Беру все. Плачу чесно — 40%% ціни. Ну, майже чесно.» · 💰 %d · сумка %d/%d" % [int(p.gold), p.bag.size(), Player.bag_max(p)], 16, Color("#ffd6ec"))
 	var lst := _scroll_list(v, 470)
 	if p.bag.is_empty():
 		_left(lst, "Сумка порожня. Скупщик сумно зітхає.", 16, Color(1, 1, 1, 0.55))
@@ -2719,8 +2885,15 @@ func _prof_text() -> String:
 
 func open_stash(b: Dictionary) -> void:
 	var h := Estate.house()
+	if h.is_empty() or (world.town != null and world.town.mode == "manor"):
+		# v0.32: скриня в садибі власних земель
+		var d := Domain.st()
+		if not (d.get("stash") is Array):
+			d.stash = []
+		h = {"stash": d.stash, "manor": true}
+	var cap: int = 30 + 10 * int(Estate.land().get("tier", 0)) if h.has("manor") else Estate.stash_cap()
 	var p := Player.ensure(Game.state)
-	var pv := _vbox_panel("Скриня (%d/%d)" % [h.stash.size(), Estate.stash_cap()], 900)
+	var pv := _vbox_panel("Скриня (%d/%d)" % [h.stash.size(), cap], 900)
 	var v: VBoxContainer = pv[1]
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 16)
@@ -2747,7 +2920,7 @@ func open_stash(b: Dictionary) -> void:
 			bt.tooltip_text = Items.tooltip(it, p.gear.get(it.slot)) if it.has("slot") else Items.describe(it)
 			bt.pressed.connect(func():
 				if side == "bag":
-					if h.stash.size() < Estate.stash_cap():
+					if h.stash.size() < cap:
 						h.stash.append(p.bag[i])
 						p.bag.remove_at(i)
 				elif p.bag.size() < Player.bag_max(p):
@@ -2809,55 +2982,378 @@ func open_lab(b: Dictionary) -> void:
 
 
 func open_land_office(b: Dictionary) -> void:
-	var L := Estate.land()
 	var g := Guild.state()
 	var T: Dictionary = Estate.LAND_TIERS[0]
 	var pv := _vbox_panel("Земельна канцелярія", 860)
 	var v: VBoxContainer = pv[1]
 	_info(v, "Писар у трьох окулярах: «Землі корона дарує лише перевіреним авантюристам. І за мито, звісно. Мито — святе.»", 16, Color("#ffd6ec"))
-	if L.is_empty():
-		_info(v, "%s у баронстві %s: мито %d 💰, потрібен ранг гільдії %s (у тебе %s)." % [T.name, b.name, int(T.cost), Guild.RANKS[int(T.rank)], Guild.rank_name(g)])
-		_info(v, "Землі приносять золото, дерево й камінь, ростуть поселенцями й розширюються до замку.", 16, Color(1, 1, 1, 0.7))
+	if Domain.towns().is_empty():
+		_info(v, "%s поблизу %s: мито %d 💰, потрібен ранг гільдії %s (у тебе %s)." % [T.name, b.name, int(T.cost), Guild.RANKS[int(T.rank)], Guild.rank_name(g)])
+		_info(v, "Ти отримаєш справжнє нове поселення на мапі поруч із цим містом: поля, рудні, податки, поселенці. Розвивай його від хутора до замку, а за заслуги — ставай бароном, герцогом і навіть королем!", 16, Color(1, 1, 1, 0.7))
 		var r := _row(v)
 		_small_btn(r, "📜 Отримати землю тут", func():
 			if not _err(Estate.buy_land(b)):
-				toast("🏰 Тепер у тебе є власні землі: %s! (L — керувати)" % Estate.land().name, Game.C_GOLD, 6.0)
-				open_land(b))
+				var nt := Domain.cur()
+				world.reveal_cells([int(nt.y) * Defs.W + int(nt.x)], 255)
+				toast("🏰 Тепер у тебе є власне поселення «%s»! Воно на мапі поруч — 🏰. Підійди й натисни E. (L — керувати)" % nt.name, Game.C_GOLD, 7.0)
+				close_overlay())
 	else:
-		_info(v, "У тебе вже є землі: %s у %s." % [L.name, world.wd.baronies[int(L.barony)].name])
+		_info(v, "У тебе вже є володіння: %d поселень. Нові засновують у садибі (стіл управителя) — там, де стоїш на мапі." % Domain.towns().size())
+		if Domain.side() >= 0:
+			_info(v, "Сюзерен: %s. Заслуги ⭐ %d — проси титули в садибі." % [world.wd.realms[Domain.side()].full_name, int(Domain.st().merit)], 16, Game.C_GOLD)
 	var c := _button(v, "Вийти", close_overlay)
 	_show_overlay(pv[0], 0.35)
 	c.grab_focus.call_deferred()
 
 
 func open_land(b: Dictionary) -> void:
-	var L := Estate.land()
-	if L.is_empty():
+	if Domain.towns().is_empty():
 		toast("Земель ще немає. Попроси в канцелярії при дворі (ранг гільдії D+).", Color(1, 1, 1, 0.8))
 		return
-	var here: bool = not b.is_empty() and int(b.id) == int(L.barony)
-	var T: Dictionary = Estate.LAND_TIERS[int(L.tier)]
-	var lb: Dictionary = world.wd.baronies[int(L.barony)]
-	var pv := _vbox_panel("%s «%s»" % [T.name, L.name], 960)
+	open_domain("towns")
+
+
+## Чи герой зараз у поселенні t (щоб збирати казну й будувати на місці).
+func _in_town(t: Dictionary) -> bool:
+	return world.town != null and world.town.b.has("own") and int(world.town.b.own) == int(t.id)
+
+
+# ---------------------------------------------------------------- володіння (v0.32)
+
+const DOMAIN_TABS := [["towns", "🏘️ Поселення"], ["title", "📜 Титул і заслуги"], ["army", "⚑ Військо"], ["baronies", "🛡️ Баронства"], ["duchies", "👑 Герцогства"]]
+
+
+## Загальне керування володіннями (L, Стіл управителя в садибі).
+func open_domain(tab := "towns", sel := -1) -> void:
+	var d := Domain.st()
+	var p := Player.ensure(Game.state)
+	var T := Domain.title()
+	var pv := _vbox_panel("%s %s %s — володіння" % [T.icon, Domain.title_name(), Game.state.get("hero_name", "")], 1040)
 	var v: VBoxContainer = pv[1]
-	_info(v, "%s · баронство %s. %s" % [T.desc, lb.name, "" if here else "Збирати казну й будувати — на місці."], 16, Color("#ffd6ec"))
-	var food_d := 20 + 35 * Estate.count_bld("farm") - int(L.pop)
-	_info(v, "👥 %d/%d (+%d в дорозі) · 🍞 %d (%+d/день) · 🪵 %d · 🪨 %d · 💰 у казні %d" % [int(L.pop), int(T.cap), int(L.incoming), int(L.food), food_d, int(L.wood), int(L.stone), int(L.gold)], 18, Game.C_GOLD)
-	var bl: Array = L.bld.map(func(k): return "%s %s" % [Estate.LAND_BUILD[k].icon, Estate.LAND_BUILD[k].name])
-	_info(v, "Ділянки (%d/%d): %s" % [L.bld.size(), int(T.lots), ", ".join(PackedStringArray(bl)) if not bl.is_empty() else "порожньо"], 17)
-	if here:
-		_info(v, "Будівництво й розширення — у 🗄️ Конторі на твоїх землях.", 15, Color(1, 1, 1, 0.6))
-		var r2 := _row(v)
-		_small_btn(r2, "💰 Забрати казну (%d)" % int(L.gold), func():
-			toast("Забрано %d 💰 з казни земель." % Estate.collect_land(), Game.C_GOLD)
-			open_land(b))
-		_small_btn(r2, "📣 Покликати поселенців (60💰)", func():
-			var m := Estate.invite_settlers()
-			toast(m, Color("#a8f0c0") if m.begins_with("Глашатаї рознесли") else Color("#ffb3b3"), 5.0)
-			open_land(b))
-	var c := _button(v, "Вийти", close_overlay)
-	_show_overlay(pv[0], 0.4)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 6)
+	v.add_child(row)
+	for tb in DOMAIN_TABS:
+		if tb[0] == "baronies" and int(d.title) < 1:
+			continue
+		if tb[0] == "duchies" and int(d.title) < 3:
+			continue
+		var bt := Button.new()
+		bt.text = tb[1]
+		bt.toggle_mode = true
+		bt.button_pressed = tb[0] == tab
+		bt.focus_mode = Control.FOCUS_NONE
+		bt.add_theme_font_size_override("font_size", 16)
+		var tid: String = tb[0]
+		bt.pressed.connect(func(): open_domain(tid))
+		row.add_child(bt)
+	var liege := "—"
+	var sd := Domain.side()
+	if sd >= 0 and sd < world.wd.realms.size():
+		liege = world.wd.realms[sd].full_name
+	_info(v, "Поселень %d/%d · 👥 %d · заслуги ⭐ %d · %s: %s · 💰 %d · скарбниця %d" % [d.towns.size(), Domain.cap_towns(), Domain.total_pop(), int(d.merit),
+		"союзник" if int(d.title) >= 3 else "сюзерен", liege, int(p.gold), int(d.treasury)], 16, Game.C_GOLD)
+	var list := _scroll_list(v, 470)
+	match tab:
+		"towns":
+			_domain_towns(list, sel)
+		"title":
+			_domain_title(list)
+		"army":
+			_domain_army(list)
+		"baronies":
+			_domain_baronies(list)
+		"duchies":
+			_domain_duchies(list)
+	var c := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.45)
 	c.grab_focus.call_deferred()
+
+
+func _domain_towns(list: VBoxContainer, sel: int) -> void:
+	var d := Domain.st()
+	if d.towns.is_empty():
+		_info(list, "Земель ще немає. Попроси їх у земельній канцелярії при дворі будь-якого міста (ранг гільдії D+). Поселення з'явиться на мапі поруч.", 17)
+		return
+	var any_here := false
+	for t in d.towns:
+		var TT: Dictionary = Estate.LAND_TIERS[int(t.tier)]
+		var B := Domain.barony_of(t)
+		var here := _in_town(t)
+		any_here = any_here or here
+		var r := _row(list)
+		var food_ico := "🍞" if int(t.food) > 20 else "⚠️🍞"
+		_info(r, "%s🏰 %s «%s»%s · 👥 %d/%d · %s %d · 🪵 %d · 🪨 %d · ⛏️ %d · 💰 %d · 😊 %d%% · 🛡️ %d" % ["📍 " if here else "", TT.name, t.name,
+			(" (%s)" % B.name) if not B.is_empty() else "", int(t.pop), int(TT.cap), food_ico, int(t.food), int(t.wood), int(t.stone), int(t.ore), int(t.gold), int(t.happy), int(t.garrison)],
+			15, Game.C_GOLD if here else Color.WHITE).custom_minimum_size.x = 980
+		var r2 := _row(list)
+		var tid := int(t.id)
+		_small_btn(r2, "🔎 Деталі", func(): open_town_panel(Domain.town(tid)))
+		_small_btn(r2, "🧭 Шлях сюди", func():
+			var tt := Domain.town(tid)
+			if world.go_to_cell(Vector2i(int(tt.x), int(tt.y) + 1)) or world.go_to_cell(Vector2i(int(tt.x), int(tt.y))):
+				close_overlay()
+				toast("🧭 Шлях до «%s» прокладено." % tt.name, Game.C_ACCENT2)
+			else:
+				toast("Пішки туди не дійти.", Color("#ffb3b3")), world.town != null)
+		# барон і вище — загальне керування: збір казни з будь-якого поселення, податки на відстані
+		if int(d.title) >= 1 or here:
+			_small_btn(r2, "💰 Забрати казну (%d)" % int(t.gold), func():
+				toast("Забрано %d 💰." % Domain.collect([tid]), Game.C_GOLD)
+				open_domain("towns"), int(t.gold) <= 0)
+		for i in Domain.TAXES.size():
+			_small_btn(r2, "Податки: %s" % Domain.TAXES[i].name, func():
+				Domain.town(tid).tax = i
+				open_domain("towns"), int(t.tax) == i)
+	var rr := _row(list)
+	if int(d.title) >= 1:
+		var ids: Array = d.towns.map(func(x): return int(x.id))
+		_small_btn(rr, "💰 Зібрати казну з усіх поселень", func():
+			toast("👑 Скарбники об'їхали всі володіння: +%d 💰" % Domain.collect(ids), Game.C_GOLD, 5.0)
+			open_domain("towns"))
+	if int(d.treasury) > 0:
+		_small_btn(rr, "🏦 Забрати скарбницю управителів (%d)" % int(d.treasury), func():
+			toast("+%d 💰 зі скарбниці." % Domain.collect_treasury(), Game.C_GOLD)
+			open_domain("towns"))
+	# нове поселення — там, де стоїть герой на мапі
+	if d.towns.size() < Domain.cap_towns():
+		var cost: int = Domain.FOUND_COST[mini(d.towns.size(), Domain.FOUND_COST.size() - 1)]
+		_info(list, "🏗️ Можна заснувати ще %d поселень. Нове з'явиться біля того місця на мапі, де ти стоїш (не ближче 3 клітинок до міст і підземель)." % (Domain.cap_towns() - d.towns.size()), 15, Color("#a8f0c0"))
+		var r3 := _row(list)
+		_small_btn(r3, "🏗️ Заснувати поселення тут (%d💰)" % cost, func():
+			if not _err(Domain.found(world.wd, Vector2i(world.hero_cell()))):
+				var nt := Domain.cur()
+				toast("🏗️ Засновано «%s»! Дивись на мапі 🏰 — підійди й натисни E." % nt.name, Game.C_GOLD, 6.0)
+				world.reveal_cells([int(nt.y) * Defs.W + int(nt.x)], 255)
+				world.markers.queue_redraw()
+				open_domain("towns"), world.town != null)
+		if world.town != null:
+			_info(list, "(Засновувати можна лише з мапи світу — вийди з поселення.)", 14, Color(1, 1, 1, 0.55))
+	else:
+		_info(list, "Більше поселень дозволить вищий титул — див. «📜 Титул і заслуги».", 15, Color(1, 1, 1, 0.6))
+
+
+## Деталі одного поселення: місцевість, видобуток, будівлі, поселенці.
+func open_town_panel(t: Dictionary) -> void:
+	if t.is_empty():
+		return
+	Domain.set_cur(int(t.id))
+	var TT: Dictionary = Estate.LAND_TIERS[int(t.tier)]
+	var here := _in_town(t)
+	var m := Domain.terrain_mix(world.wd, t)
+	var pv := _vbox_panel("%s «%s»" % [TT.name, t.name], 980)
+	var v: VBoxContainer = pv[1]
+	_info(v, "%s Місцевість: %s. %s" % [TT.desc, Domain.mix_text(m), "" if here else "Будувати й кликати поселенців — на місці (Контора)."], 16, Color("#ffd6ec"))
+	var food_d := 20 + int(t.bld.count("farm") * (28 + int(m.plains) * 0.4)) + int(t.bld.count("fishery") * (12 + int(m.water) * 1.2)) - int(t.pop)
+	_info(v, "👥 %d/%d (+%d в дорозі) · 🍞 %d (%+d/день) · 🪵 %d · 🪨 %d · ⛏️ руда %d · 💰 %d · 😊 настрій %d%% · 🛡️ гарнізон %d · податки: %s" % [int(t.pop), int(TT.cap),
+		int(t.incoming), int(t.food), food_d, int(t.wood), int(t.stone), int(t.ore), int(t.gold), int(t.happy), int(t.garrison), Domain.TAXES[int(t.tax)].name], 17, Game.C_GOLD)
+	var bl: Array = t.bld.map(func(k): return "%s %s" % [Estate.LAND_BUILD[k].icon, Estate.LAND_BUILD[k].name] if Estate.LAND_BUILD.has(k) else k)
+	_info(v, "Будівлі (%d/%d): %s" % [t.bld.size(), int(TT.lots), ", ".join(PackedStringArray(bl)) if not bl.is_empty() else "порожньо"], 16)
+	var r := _row(v)
+	_small_btn(r, "Наказ: %s" % Domain.FOCUS.get(str(t.focus), "—"), func():
+		var ks: Array = Domain.FOCUS.keys()
+		t.focus = ks[(ks.find(str(t.focus)) + 1) % ks.size()]
+		open_town_panel(t))
+	if here or int(Domain.st().title) >= 1:
+		_small_btn(r, "💰 Забрати казну (%d)" % int(t.gold), func():
+			toast("Забрано %d 💰." % Domain.collect([int(t.id)]), Game.C_GOLD)
+			open_town_panel(t))
+	if here:
+		_small_btn(r, "⛏️ Забрати руду (%d)" % int(t.ore), func():
+			toast(Domain.take_ore(t), Game.C_GOLD)
+			open_town_panel(t))
+		_small_btn(r, "📣 Покликати поселенців (60💰)", func():
+			var msg := Estate.invite_settlers()
+			toast(msg, Color("#a8f0c0") if msg.begins_with("Глашатаї рознесли") else Color("#ffb3b3"), 5.0)
+			open_town_panel(t))
+		_small_btn(r, "🗄️ Будівництво", func(): open_office({}, "land"))
+	var r2 := _row(v)
+	_small_btn(r2, "⬅️ Усі володіння", func(): open_domain("towns"))
+	_small_btn(r2, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.4)
+
+
+func _domain_title(list: VBoxContainer) -> void:
+	var d := Domain.st()
+	_info(list, "Заслуги ⭐ %d. Їх дають: перемоги твоєї дружини й загонів над ворогами держави (+3…+8), доручення лордів (+4), квести гільдії (+1…+4), розширення поселень (+12…+24), нові поселення (+3)." % int(d.merit), 16, Color("#ffd6ec"))
+	for i in Domain.TITLES.size():
+		var TI: Dictionary = Domain.TITLES[i]
+		var have: bool = int(d.title) >= i
+		_info(list, "%s %s %s — %s Поселень до %d%s." % ["✅" if have else "▫️", TI.icon, TI.name, TI.desc, int(TI.towns), (", баронств до %d" % int(TI.baronies)) if int(TI.baronies) > 0 else ""],
+			16, Game.C_GOLD if int(d.title) == i else (Color.WHITE if have else Color(1, 1, 1, 0.6)))
+	if int(d.title) < Domain.TITLES.size() - 1:
+		var NX: Dictionary = Domain.TITLES[int(d.title) + 1]
+		var need := Domain.next_needs()
+		_info(list, "Наступний титул — %s %s: %s" % [NX.icon, NX.name, "усе готово! 🎉" if need.is_empty() else "бракує: " + ", ".join(PackedStringArray(need))], 17, Color("#a8f0c0") if need.is_empty() else Color("#ffb3b3"))
+		var r := _row(list)
+		var label := "📜 Подати прохання сюзерену" if int(d.title) < 2 else "🌟 Проголосити власне королівство"
+		_small_btn(r, label, func():
+			var res := Domain.grant_next()
+			if not _err(res):
+				var nt := Domain.title()
+				Audio.sfx("levelup")
+				world.pol.log_event(int(world.pol.P.day), "📜 %s отримує титул «%s»!" % [Game.state.get("hero_name", "Герой"), Domain.title_name()], "dynasty", [maxi(0, Domain.side())])
+				toast("%s Тепер ти — %s! %s" % [nt.icon, Domain.title_name(), nt.desc], Game.C_GOLD, 8.0)
+				open_domain("title"), not need.is_empty())
+	if int(d.title) >= 3:
+		_info(list, "👑 Ти — незалежний монарх. Обери союзника: його вороги — твої вороги, загони воюють за нього.", 16)
+		var r2 := _row(list)
+		for R in world.wd.realms:
+			if bool(R.get("is_demon", false)):
+				continue
+			var rid := int(R.id)
+			_small_btn(r2, R.name, func():
+				d.ally = rid
+				open_domain("title"), int(d.ally) == rid)
+
+
+func _domain_army(list: VBoxContainer) -> void:
+	var d := Domain.st()
+	var p := Player.ensure(Game.state)
+	var sd := Domain.side()
+	_info(list, "⚔️ Дружина з тобою: %d/%d воїнів (%s). Ти можеш вести її сам(а) — атакуй ворожі армії на мапі (E біля армії), — або відправити на допомогу державі: загін воюватиме сам. Підійди до свого загону на мапі, щоб забрати командування." % [Army.count(), Army.cap(p), Domain.band_text({"troops": Army.st().troops}) if Army.count() > 0 else "порожньо"], 16, Color("#ffd6ec"))
+	var wars: Array = []
+	if sd >= 0:
+		for R in world.wd.realms:
+			if int(R.id) != sd and world.pol.at_war(sd, int(R.id)):
+				wars.append(R.name)
+	_info(list, "Держава, за яку воюєш: %s · війни: %s" % [world.wd.realms[sd].full_name if sd >= 0 else "—", ", ".join(PackedStringArray(wars)) if not wars.is_empty() else "мир (загони б'ють демонів і орди)"], 16, Game.C_GOLD)
+	var r := _row(list)
+	if world.town == null:
+		var targets: Array = []
+		if sd >= 0:
+			targets.append(sd)
+		for rid in Lords.st().knight:
+			if not targets.has(int(rid)):
+				targets.append(int(rid))
+		for rid in targets:
+			var R: Dictionary = world.wd.realms[int(rid)]
+			var rr := int(rid)
+			_small_btn(r, "⚑ Відправити дружину на допомогу: %s" % R.name, func():
+				if not _err(Domain.send_retinue(Vector2i(world.hero_cell()), "aid", rr)):
+					toast("⚑ Дружина вирушила воювати за %s! Підійди до загону на мапі, щоб повернути командування." % R.name, Game.C_GOLD, 6.0)
+					open_domain("army"), Army.count() <= 0)
+		_small_btn(r, "⚑ Відправити на всі фронти (проти демонів і орд)", func():
+			if not _err(Domain.send_retinue(Vector2i(world.hero_cell()), "aid", -1)):
+				toast("⚑ Дружина пішла полювати на демонів і орди.", Game.C_GOLD, 5.0)
+				open_domain("army"), Army.count() <= 0)
+	else:
+		_info(list, "(Відправити дружину можна з мапи світу.)", 14, Color(1, 1, 1, 0.55))
+	for t in d.towns:
+		var tt: Dictionary = t
+		var r4 := _row(list)
+		_info(r4, "🏰 %s: гарнізон %d" % [t.name, int(t.garrison)], 15).custom_minimum_size.x = 300
+		_small_btn(r4, "⚑ Зібрати ополчення в загін", func():
+			if not _err(Domain.raise_garrison(tt, sd)):
+				toast("⚑ Ополчення «%s» вирушило в похід!" % tt.name, Game.C_GOLD)
+				open_domain("army"), int(t.garrison) < 5)
+		_small_btn(r4, "🏠 Дружину — стерегти поселення", func():
+			if not _err(Domain.send_retinue(Vector2i(int(tt.x), int(tt.y)), "guard", sd, int(tt.id))):
+				toast("🛡️ Дружина стереже «%s»." % tt.name, Game.C_GOLD)
+				open_domain("army"), Army.count() <= 0)
+	_info(list, "Твої загони:", 17, Game.C_GOLD)
+	if d.bands.is_empty():
+		_info(list, "Поки немає.", 15, Color(1, 1, 1, 0.6))
+	for b in d.bands:
+		var bb: Dictionary = b
+		var mode_t := "стереже «%s»" % Domain.town(int(b.get("home", -1))).get("name", "?") if str(b.mode) == "guard" else ("воює за %s" % world.wd.realms[int(b.realm)].name if int(b.realm) >= 0 else "б'є демонів і орди")
+		var r5 := _row(list)
+		_info(r5, "⚑ «%s» — %d воїнів (%s), %s · перемог %d, поразок %d%s" % [b.name, Domain.band_count(b), Domain.band_text(b), mode_t, int(b.wins), int(b.losses), (" · " + str(b.last)) if str(b.get("last", "")) != "" else ""], 15).custom_minimum_size.x = 760
+		_small_btn(r5, "🧭 До загону", func():
+			if world.go_to_cell(Vector2i(int(bb.x), int(bb.y))):
+				close_overlay()
+				toast("🧭 Йдемо до загону «%s»." % bb.name, Game.C_ACCENT2), world.town != null)
+
+
+## Свій загін на мапі: забрати командування або залишити воювати.
+func open_band(b: Dictionary) -> void:
+	var pv := _vbox_panel("⚑ Загін «%s»" % b.name, 820)
+	var v: VBoxContainer = pv[1]
+	var mode_t := "стереже поселення" if str(b.mode) == "guard" else ("воює за %s" % world.wd.realms[int(b.realm)].name if int(b.realm) >= 0 else "б'є демонів і орди")
+	_info(v, "Капітан салютує: «Командире! Наказуйте!» — %d воїнів (%s), %s. Перемог %d, поразок %d. Сила %.0f." % [Domain.band_count(b), Domain.band_text(b), mode_t, int(b.wins), int(b.losses), Domain.band_power(b)], 17, Color("#ffd6ec"))
+	var r := _row(v)
+	_small_btn(r, "🎖️ Взяти командування", func():
+		toast(Domain.take_command(b), Game.C_GOLD, 5.0)
+		close_overlay())
+	_small_btn(r, "⚔️ Воюйте далі самі", func():
+		toast("«Слухаємось!» — загін повертається на фронт.", Game.C_ACCENT2)
+		close_overlay())
+	var sd := Domain.side()
+	if sd >= 0 and int(b.realm) != sd:
+		_small_btn(r, "⚑ Воювати за %s" % world.wd.realms[sd].name, func():
+			b.realm = sd
+			b.mode = "aid"
+			close_overlay())
+	_small_btn(r, "🏠 Розпустити по домівках", func():
+		Domain.disband(b)
+		toast("Воїни розійшлися по хатах. Ополченці — в гарнізон.", Color(1, 1, 1, 0.85))
+		close_overlay())
+	_show_overlay(pv[0], 0.4)
+
+
+func _domain_baronies(list: VBoxContainer) -> void:
+	var d := Domain.st()
+	_info(list, "Баронство — до %d поселень. Барон керує всіма з маєтку: казна, податки, накази. Герцог призначає управителів (збирають 90%% казни в скарбницю, +10%% настрою) і засновує нові баронства." % Domain.BARONY_SIZE, 16, Color("#ffd6ec"))
+	for B in d.baronies:
+		var BB: Dictionary = B
+		var names: Array = B.towns.map(func(id): return str(Domain.town(int(id)).get("name", "?")))
+		var gold := 0
+		for id in B.towns:
+			gold += int(Domain.town(int(id)).get("gold", 0))
+		_info(list, "🛡️ %s — столиця «%s» · поселення: %s · казна %d 💰 · управитель: %s · наказ: %s" % [B.name, Domain.town(int(B.seat)).get("name", "?"), ", ".join(PackedStringArray(names)), gold,
+			B.steward if str(B.steward) != "" else "немає", Domain.FOCUS.get(str(B.get("focus", "none")), "—")], 16, Game.C_GOLD)
+		var r := _row(list)
+		_small_btn(r, "💰 Зібрати казну баронства", func():
+			toast("+%d 💰 з баронства." % Domain.collect(BB.towns), Game.C_GOLD)
+			open_domain("baronies"))
+		_small_btn(r, "Наказ: %s" % Domain.FOCUS.get(str(B.get("focus", "none")), "—"), func():
+			var ks: Array = Domain.FOCUS.keys()
+			BB.focus = ks[(ks.find(str(BB.get("focus", "none"))) + 1) % ks.size()]
+			open_domain("baronies"))
+		if int(d.title) >= 2:
+			_small_btn(r, "👤 Призначити управителя (800💰)", func():
+				if not _err(Domain.appoint_steward(BB)):
+					toast("👤 %s тепер управляє баронством «%s»." % [BB.steward, BB.name], Game.C_GOLD)
+					open_domain("baronies"), str(B.steward) != "")
+	if int(d.title) >= 2:
+		_info(list, "Перенести поселення в інше баронство / зробити столицею нового:", 16)
+		for t in d.towns:
+			var tt: Dictionary = t
+			var r2 := _row(list)
+			var cur := Domain.barony_of(t)
+			_info(r2, "🏰 %s (%s)" % [t.name, cur.get("name", "без баронства")], 15).custom_minimum_size.x = 340
+			for B in d.baronies:
+				if B == cur:
+					continue
+				var BB2: Dictionary = B
+				_small_btn(r2, "→ %s" % B.name, func():
+					if not _err(Domain.move_town(tt, BB2)):
+						open_domain("baronies"))
+			if d.baronies.size() < int(Domain.title().baronies) and int(cur.get("seat", -1)) != int(t.id):
+				_small_btn(r2, "🛡️ Нове баронство з центром тут", func():
+					var nb := Domain.new_barony(tt)
+					toast("🛡️ Засновано «%s»!" % nb.name, Game.C_GOLD)
+					open_domain("baronies"))
+
+
+func _domain_duchies(list: VBoxContainer) -> void:
+	var d := Domain.st()
+	Domain._rebuild_duchies()
+	_info(list, "Герцогство — до трьох баронств. Намісник герцогства щодня сам збирає казну всіх його баронств у королівську скарбницю.", 16, Color("#ffd6ec"))
+	for D in d.duchies:
+		var DD: Dictionary = D
+		var names: Array = D.baronies.map(func(id): return str(Domain._barony(int(id)).get("name", "?")))
+		_info(list, "👑 %s — %s · намісник: %s" % [D.name, ", ".join(PackedStringArray(names)), D.gov if str(D.get("gov", "")) != "" else "немає"], 16, Game.C_GOLD)
+		var r := _row(list)
+		_small_btn(r, "👤 Призначити намісника (3000💰)", func():
+			if not _err(Domain.appoint_governor(DD)):
+				for bid in DD.baronies:
+					var BB: Dictionary = Domain._barony(int(bid))
+					if str(BB.get("steward", "")) == "":
+						BB.steward = "люди намісника"
+				toast("👤 %s тепер править «%s»." % [DD.gov, DD.name], Game.C_GOLD)
+				open_domain("duchies"), str(D.get("gov", "")) != "")
 
 
 # ---------------------------------------------------------------- клан (C)
@@ -3924,6 +4420,43 @@ func open_cheats() -> void:
 		done.call("Клас ІІ/ІІІ можна обрати заново (B)"))
 	_small_btn(r3, "📞 Дзвінок Люмі", func():
 		open_goddess_call(Goddess.make_call(p)))
+	# v0.32: володіння — для тестування
+	_info(v, "🏰 Володіння: %s · поселень %d · заслуги ⭐ %d · загонів %d" % [Domain.title_name(), Domain.towns().size(), int(Domain.st().merit), Domain.st().bands.size()], 15, Game.C_GOLD)
+	var r4 := _row(v)
+	_small_btn(r4, "🏰 Поселення тут", func():
+		if world.town != null:
+			_err("Вийди на мапу світу — поселення з'явиться поруч.")
+			return
+		var e := Domain.found(world.wd, Vector2i(world.hero_cell()), true)
+		if not _err(e):
+			var nt := Domain.cur()
+			world.reveal_cells([int(nt.y) * Defs.W + int(nt.x)], 255)
+			done.call("Засновано «%s» поруч 🏰" % nt.name))
+	_small_btn(r4, "⭐ +100 заслуг", func():
+		Domain.add_merit(100)
+		done.call("Заслуги: %d" % int(Domain.st().merit)))
+	_small_btn(r4, "👑 Наступний титул", func():
+		if Domain.towns().is_empty():
+			_err("Спершу «🏰 Поселення тут».")
+			return
+		var e := Domain.grant_next(true)
+		if not _err(e):
+			done.call("Тепер ти — %s %s" % [Domain.title().icon, Domain.title_name()]))
+	_small_btn(r4, "🏗️ Поселенню: +щабель і ресурси", func():
+		var L := Estate.land()
+		if L.is_empty():
+			_err("Поселень ще немає.")
+			return
+		L.tier = mini(int(L.tier) + 1, Estate.LAND_TIERS.size() - 1)
+		L.wood = int(L.wood) + 300
+		L.stone = int(L.stone) + 300
+		L.food = int(L.food) + 200
+		L.pop = maxi(int(L.pop), int(Estate.LAND_TIERS[int(L.tier)].cap) / 2)
+		L.garrison = int(L.garrison) + 20
+		done.call("«%s» тепер — %s" % [L.name, Estate.LAND_TIERS[int(L.tier)].name]))
+	_small_btn(r4, "⚑ +60 лицарів у дружину", func():
+		Army.st().troops["knights"] = int(Army.st().troops.get("knights", 0)) + 60
+		done.call("Дружина: %d воїнів" % Army.count()))
 	var c := _button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.45)
 	c.grab_focus.call_deferred()
