@@ -1999,6 +1999,8 @@ func open_guild(b: Dictionary) -> void:
 		bt.pressed.connect(func():
 			if Guild.accept(q):
 				toast("📋 Нове завдання: %s" % q.name, Game.C_ACCENT2)
+				if q.type == "hunt":
+					toast("❗ Зграя-ціль уже чекає біля міста (золоте коло на мапі). N — прокласти шлях.", Game.C_GOLD, 6.0)
 			open_guild(b))
 		row.add_child(bt)
 	var gb := _row(v)

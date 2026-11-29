@@ -141,7 +141,8 @@ func _draw() -> void:
 	for r in Roamers.list():
 		var pc := Vector2(float(r.x), float(r.y))
 		var p := pc * cell
-		if not vr.has_point(p) or not _seen(pc):
+		# зграю-ціль квесту гільдія показала на мапі — її видно й крізь туман
+		if not vr.has_point(p) or (not _seen(pc) and not r.has("quest")):
 			continue
 		var hunter: bool = r.get("hunter", false)
 		var u := cell * 0.8 * k
@@ -152,6 +153,10 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO)
 		if hunter:
 			draw_circle(p, u * 1.3, Color(1, 0.15, 0.1, 0.25 + 0.12 * sin(t * 6.0)))
+		elif r.has("quest"):
+			# v0.41: ціль квесту — золоте коло й знак оклику
+			draw_circle(p, u * 1.35, Color(1, 0.85, 0.3, 0.18 + 0.1 * sin(t * 4.0)))
+			draw_arc(p, u * 1.35, 0, TAU, 28, Color("#ffd36e"), 2.4 / z, true)
 		elif not r.get("calm", false):
 			draw_arc(p, u * 1.05, 0, TAU, 24, Color(1, 0.45, 0.35, 0.55), 1.6 / z, true)
 		var fl := 1.0 if float(r.tx) >= float(r.x) else -1.0
@@ -167,7 +172,9 @@ func _draw() -> void:
 			else:
 				draw_circle(q + Vector2(0, -sz * 0.4), sz * 0.4, Color("#a05cff"))
 		if z >= 0.9:
-			labels.append([p + Vector2(0, u * 0.7), "%s %s ×%d · рів. %d" % [Roamers.icon(r), r.name, int(r.n), int(r.lvl)], 12, Color("#ff9d9d") if hunter else Color("#ffd6c2"), false])
+			labels.append([p + Vector2(0, u * 0.7), "%s %s ×%d · рів. %d" % [Roamers.icon(r), r.name, int(r.n), int(r.lvl)], 13 if r.has("quest") else 12, Color("#ff9d9d") if hunter else (Color("#ffe27a") if r.has("quest") else Color("#ffd6c2")), false])
+		if r.has("quest"):
+			labels.append([p + Vector2(0, -u * 1.9 - bob), "❗", 20, Color("#ffd36e"), false])
 	# мітки гравця
 	for pin in Nav.st().pins:
 		var pp := (Vector2(float(pin[0]), float(pin[1])) + Vector2(0.5, 0.5)) * cell

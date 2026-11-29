@@ -57,6 +57,11 @@ static func goals(wd: WorldData) -> Array:
 		elif q.type == "visit":
 			var b2: Dictionary = wd.baronies[int(q.target)]
 			c = Vector2i(b2.x, b2.y)
+		elif q.type == "hunt":
+			var pk := Roamers.pack_of(q)
+			if not pk.is_empty():
+				c = Vector2i(int(pk.x), int(pk.y))
+				nm = "%s — зграя на мапі (%d/%d)" % [q.name, int(q.have), int(q.need)]
 		out.append({"name": nm, "cell": c, "done": done})
 	for q in Lords.active():
 		var b3: Dictionary = wd.baronies[int(q.get("from", 0))]

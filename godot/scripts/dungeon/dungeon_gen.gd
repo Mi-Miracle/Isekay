@@ -148,7 +148,7 @@ static func generate(seed_v: int, opts: Dictionary) -> Dictionary:
 		var bk: String = amb.get("boss_kind", pool[0])
 		L.spawns.append({"pos": bpos, "kind": bk, "lvl": lvl, "boss": true, "name": amb.get("boss_name", MONSTERS[bk].name)})
 		for i in mini(int(amb.get("n", 1)) - 1, floor_cells.size()):
-			L.spawns.append({"pos": floor_cells[i], "kind": bk if (rng.chance(0.6) or (amb.get("arena", false) and not amb.get("deck", false))) else pool[rng.rangei(0, pool.size() - 1)], "lvl": lvl, "boss": false})
+			L.spawns.append({"pos": floor_cells[i], "kind": bk if (amb.get("pure", false) or rng.chance(0.6) or (amb.get("arena", false) and not amb.get("deck", false))) else pool[rng.rangei(0, pool.size() - 1)], "lvl": lvl, "boss": false})
 		L.ambush = true
 		return L
 	var n_mobs := (10 if mine else 14) + floor_i * 2 + mini(8, lvl / 4)

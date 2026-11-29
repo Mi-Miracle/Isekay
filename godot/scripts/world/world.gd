@@ -536,7 +536,7 @@ func _roam_tick(delta: float) -> void:
 		_path.clear()
 		hero.moving = false
 		var hunter: bool = hit.get("hunter", false)
-		hud.banner("%s %s!" % [Roamers.icon(hit), hit.name], "Малдраґор: «Тікай, тікай, маленький герою!»" if hunter else "Зграя помітила тебе й кидається в атаку!")
+		hud.banner("%s %s!" % [Roamers.icon(hit), hit.name], "Малдраґор: «Тікай, тікай, маленький герою!»" if hunter else ("📋 Ціль квесту знайдено! Покажи їм, що таке гільдія." if hit.has("quest") else "Зграя помітила тебе й кидається в атаку!"))
 		start_ambush(Roamers.fight(hit), {"roam": int(hit.id)})
 		return
 	# сюжет: Люмі дзвонить з новим розділом; Малдраґор мститься за Осколки
@@ -1632,6 +1632,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v41":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v41(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v40":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v40(tree, Player.ensure(Game.state))
@@ -2001,6 +2006,7 @@ func _selftest() -> void:
 	await _selftest_v38(tree, pl2)
 	await _selftest_v39(tree, pl2)
 	await _selftest_v40(tree, pl2)
+	await _selftest_v41(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -3960,3 +3966,62 @@ func _selftest_v40(tree: SceneTree, pl: Dictionary) -> void:
 	g.boards = {}
 	Selftest.step("v40_guild_ranks_hard", gathers >= 3 and f_clear == 0 and turn_ok and slow_ok and mig and hard_ok,
 		"F-збір %d, F-зачисток %d · здано «%s» · ранги %s · міграція 80 → %d · складність hp ×%.2f" % [gathers, f_clear, txt, str(Guild.RANK_POINTS), Guild._migrate_points(80), Difficulty.mul("hp")])
+
+
+
+## v0.41: зграї під квести на полювання, «Розшукується», гнізда, легендарні SS/SSS.
+func _selftest_v41(tree: SceneTree, pl: Dictionary) -> void:
+	var g := Guild.state()
+	var keep_pts := int(g.points)
+	var keep_active: Array = g.active.duplicate(true)
+	g.registered = true
+	g.active = []
+	g.boards = {}
+	g.points = Guild.RANK_POINTS[1]
+	var hb: Dictionary = wd.baronies[wd.start_barony]
+	var bd: Array = Guild.board(wd, hb)
+	var bounty: Array = bd.filter(func(q): return q.has("bounty") and Guild.can_take(q))
+	var nest: Array = bd.filter(func(q): return str(q.name).begins_with("🪺"))
+	var q: Dictionary = bounty[0] if not bounty.is_empty() else bd.filter(func(x): return x.type == "hunt")[0]
+	Guild.accept(q)
+	var aq: Dictionary = g.active[0]
+	var pk := Roamers.pack_of(aq)
+	var pack_ok := not pk.is_empty() and str(pk.kind) == str(aq.target) and Vector2(float(pk.x), float(pk.y)).distance_to(Vector2(hb.x, hb.y)) < 22.0
+	var goal_ok := Nav.goals(wd).any(func(x): return str(x.name).contains("зграя на мапі"))
+	# бій зі зграєю: лише потрібні монстри
+	var info := Events.ambush_info(Roamers.fight(pk), wd)
+	var gen := DungeonGen.generate(7, {"level": 5, "dtype": info.dtype, "ambush": info.ambush, "floors": 1})
+	var pure_ok: bool = not gen.spawns.is_empty() and gen.spawns.all(func(sp): return str(sp.kind) == str(aq.target))
+	# виконали — зграя зникає
+	aq.have = int(aq.need)
+	Roamers.sync_quests(wd)
+	var gone_ok := Roamers.pack_of(aq).is_empty()
+	# легендарні ранги
+	g.points = Guild.RANK_POINTS[7]
+	g.boards = {}
+	var bl: Array = Guild.board(wd, hb)
+	var ss := bl.filter(func(x): return int(x.get("rank", 0)) == 7).size()
+	var sss := bl.filter(func(x): return int(x.get("rank", 0)) == 8).size()
+	var ranks_ok: bool = Guild.RANKS.size() == 9 and Guild.rank_name(g) == "SS" and ss >= 1 and sss >= 1
+	g.boards = {}
+	g.points = Guild.RANK_POINTS[1]
+	g.active = []
+	Guild.accept(q)
+	Roamers.refill(wd, hero_cell())
+	var pk2 := Roamers.pack_of(g.active[0])
+	if not pk2.is_empty():
+		cam.position = Vector2(float(pk2.x), float(pk2.y)) * CELL
+		hero.position = (Vector2(float(pk2.x), float(pk2.y)) + Vector2(-4, 0)) * CELL
+		armies_layer.queue_redraw()
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "41a_quest_pack")
+	hud.open_guild(hb)
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "41b_board")
+	hud.close_overlay()
+	g.active = keep_active
+	g.points = maxi(keep_pts, Guild.RANK_POINTS[2])
+	g.boards = {}
+	Roamers.sync_quests(wd)
+	Selftest.step("v41_quest_packs_legend", pack_ok and goal_ok and pure_ok and gone_ok and ranks_ok and not nest.is_empty(),
+		"зграя %s «%s» (%s) · у трекері %s · чистий бій %s (%d ворогів) · зникла %s · SS %d, SSS %d, ранг %s · розшукується %d, гнізд %d" % [pack_ok, pk.get("name", "—"), pk.get("kind", "—"), goal_ok, pure_ok, gen.spawns.size(), gone_ok, ss, sss, Guild.rank_name(g), bounty.size(), nest.size()])

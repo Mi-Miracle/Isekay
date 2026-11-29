@@ -37,12 +37,13 @@ static func refill(wd: WorldData, hero: Vector2, rng: RandomNumberGenerator = nu
 	var s := st()
 	var keep: Array = []
 	for r in s.list:
-		if r.get("hunter", false) or hero.distance_to(Vector2(float(r.x), float(r.y))) < NEAR * 1.6:
+		if r.get("hunter", false) or r.has("quest") or hero.distance_to(Vector2(float(r.x), float(r.y))) < NEAR * 1.6:
 			keep.append(r)
 	s.list = keep
+	sync_quests(wd)
 	var here := int(wd.comp[clampi(int(hero.y), 0, Defs.H - 1) * Defs.W + clampi(int(hero.x), 0, Defs.W - 1)])
 	var tries := 0
-	while s.list.filter(func(x): return not x.get("hunter", false)).size() < TARGET and tries < 60:
+	while s.list.filter(func(x): return not x.get("hunter", false) and not x.has("quest")).size() < TARGET and tries < 60:
 		tries += 1
 		var a := rng.randf() * TAU
 		var d := rng.randf_range(14.0, NEAR)
@@ -121,10 +122,82 @@ static func step(wd: WorldData, hero: Vector2, delta: float, rng: RandomNumberGe
 	return hit
 
 
-## Бій зі зграєю (засідка-арена).
+## Бій зі зграєю (засідка-арена). Зграя під квест — лише потрібні монстри.
 static func fight(r: Dictionary) -> Dictionary:
 	var p := Player.ensure(Game.state)
-	return {"arena": [str(r.dtype), str(r.kind)], "name": str(r.name), "n": int(r.n), "elite": r.get("hunter", false), "add": clampi(int(r.lvl) - int(p.lvl), -3, 6)}
+	var quest := r.has("quest")
+	return {"arena": [str(r.dtype), str(r.kind)], "name": str(r.get("boss", r.name)), "n": int(r.n), "elite": r.get("hunter", false) or r.get("elite", false),
+		"add": clampi(int(r.lvl) - int(p.lvl), -3, 16 if quest else 6), "pure": quest}
+
+
+# ---------------------------------------------------------------- v0.41: зграї під квести гільдії
+
+## Для кожного активного квесту на полювання тримаємо на мапі зграю саме цих монстрів біля гільдії, що видала квест.
+## Готові/здані/скасовані квести — зграї зникають.
+static func sync_quests(wd: WorldData) -> void:
+	var s := st()
+	var need := {}
+	for q in Guild.state().active:
+		if q.type == "hunt" and int(q.have) < int(q.need):
+			if not q.has("qid"):
+				var g := Guild.state()
+				g.qid = int(g.get("qid", 0)) + 1
+				q.qid = int(g.qid)
+			need[int(q.qid)] = q
+	s.list = s.list.filter(func(r): return not r.has("quest") or need.has(int(r.quest)))
+	var have := {}
+	for r in s.list:
+		if r.has("quest"):
+			have[int(r.quest)] = true
+	for id in need:
+		if not have.has(id):
+			quest_pack(wd, need[id])
+
+
+static func quest_pack(wd: WorldData, q: Dictionary) -> Dictionary:
+	var s := st()
+	var B: Dictionary = wd.baronies[clampi(int(q.get("from", 0)), 0, wd.baronies.size() - 1)]
+	var home := Vector2(B.x, B.y)
+	var kind := str(q.target)
+	if not DungeonGen.MONSTERS.has(kind):
+		return {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(q.get("qid", 1)) * 7919 + int(B.id) * 31 + int(q.have)
+	var land := int(wd.comp[int(B.y) * Defs.W + int(B.x)])
+	var c := Vector2i(-1, -1)
+	for k in 80:
+		var t := Vector2i(home + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(7.0, 18.0))
+		if wd.in_bounds(t) and wd.walkable(t) and int(wd.comp[t.y * Defs.W + t.x]) == land and not _near_town(wd, t, 3.0):
+			c = t
+			break
+	if c.x < 0:
+		c = Vector2i(B.x + 2, B.y + 2)
+	var dt := "goblin"
+	for d in wd.dungeons:
+		var pool: Array = DungeonGen.POOLS.get(str(d.type), [])
+		if pool.has(kind):
+			dt = str(d.type)
+			break
+	var left := int(q.need) - int(q.have)
+	var n := clampi(int(q.get("pack_n", left)), 1, 12)
+	n = mini(n, maxi(left, 1)) if not q.has("bounty") else n
+	var p := Player.ensure(Game.state)
+	var M: Dictionary = DungeonGen.MONSTERS[kind]
+	var nm: String = "📋 %s" % (q.bounty if q.has("bounty") else "%s ×%d (квест)" % [M.name, n])
+	var r := {"id": int(s.next), "kind": kind, "dtype": dt, "n": n, "lvl": maxi(1, int(p.lvl) + int(q.get("pack_add", 0))), "quest": int(q.qid),
+		"elite": bool(q.get("elite", false)), "x": c.x + 0.5, "y": c.y + 0.5, "tx": c.x + 0.5, "ty": c.y + 0.5, "hx": c.x + 0.5, "hy": c.y + 0.5, "name": nm}
+	if q.has("bounty"):
+		r.boss = str(q.bounty)
+	s.next = int(s.next) + 1
+	s.list.append(r)
+	return r
+
+
+static func pack_of(q: Dictionary) -> Dictionary:
+	for r in st().list:
+		if r.has("quest") and int(r.quest) == int(q.get("qid", -1)):
+			return r
+	return {}
 
 
 static func remove(id: int) -> void:
