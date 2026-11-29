@@ -40,6 +40,9 @@ static func toggle_pin(c: Vector2i) -> String:
 ## Усі цілі з активних завдань гільдії й лордів: [{name, cell, done}].
 static func goals(wd: WorldData) -> Array:
 	var out: Array = Saga.nav_goals(wd, Saga.pol_ref, Saga.hero_ref, Player.ensure(Game.state))
+	var fw := follow_goal(wd)
+	if not fw.is_empty():
+		out.push_front(fw)
 	for q in Guild.state().active:
 		var done: bool = int(q.have) >= int(q.need)
 		var c := Vector2i(-1, -1)
@@ -67,6 +70,38 @@ static func goals(wd: WorldData) -> Array:
 	if hh.x >= 0:
 		out.append({"name": "🏠 Мій дім", "cell": hh, "done": false})
 	return out
+
+
+## v0.38: стеження за героєм, армією чи розломом (з вікон «Герої» й «Загрози»).
+static func follow(kind: String, id: int) -> void:
+	Game.state.nav_follow = {"kind": kind, "id": id}
+	st().track = 0
+
+
+static func follow_goal(wd: WorldData) -> Dictionary:
+	var f = Game.state.get("nav_follow")
+	var pol: Politics = Saga.pol_ref
+	if not (f is Dictionary) or pol == null:
+		return {}
+	var id := int(f.id)
+	match str(f.kind):
+		"hero":
+			for h in pol.P.heroes:
+				if int(h.id) == id and h.alive:
+					var c := pol.moving_pos(int(h.node), h.path, float(h.prog))
+					return {"name": "🌟 Стежу: %s (%s)" % [h.name, h.get("doing", "")], "cell": Vector2i(c), "done": false}
+		"army":
+			for a in pol.P.armies:
+				if int(a.id) == id:
+					var c2 := pol.moving_pos(int(a.node), a.path, float(a.prog))
+					return {"name": "☠️ Стежу: %s" % a.name, "cell": Vector2i(c2), "done": false}
+		"rift":
+			for rf in pol.P.get("rifts", []):
+				if int(rf.id) == id:
+					var B: Dictionary = wd.baronies[int(rf.node)]
+					return {"name": "🌀 Розлом біля %s" % B.name, "cell": Vector2i(B.x, B.y), "done": false}
+	Game.state.erase("nav_follow")
+	return {}
 
 
 static func tracked(wd: WorldData) -> Dictionary:

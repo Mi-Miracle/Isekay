@@ -1153,6 +1153,7 @@ func _demon_ai(day: int, rng: Rng) -> void:
 				var size := roundf(1200 + day * 3 + rng.rangei(0, 1500))
 				_new_army(did, size, near.id, "%s (%s)" % [kinds[L.key], L.name], {"horde": true, "icon": L.key, "born": day})
 				log_event(day, "💀 %s вирвалась з місцини «%s» (%s)! Під загрозою — %s." % [kinds[L.key], L.name, fmt(size), near.name], "disaster", [near.owner])
+	_dark_events(day, rng)
 	for a in P.armies:
 		if a.horde:
 			a.size = floorf(float(a.size) * 0.993)
@@ -1182,6 +1183,167 @@ func _demon_ai(day: int, rng: Rng) -> void:
 					log_event(day, "🛡️ %s збирає військо проти Темряви!" % rname(s.id), "war", [s.id])
 			elif has and wars_of(s.id).is_empty() and not demon_threat(s.id) and rng.chance(0.1):
 				demobilize(s.id, true)
+
+
+# ---------------------------------------------------------------- v0.38: події Темряви
+
+const HEAVENLY_KINGS := [
+	["Вельзевіра Мухокрила", "f", "Королева Роїв", "🦟"], ["Ґрамош Залізнорогий", "m", "Король Сталі", "🐂"],
+	["Ліліт Тисячі Масок", "f", "Королева Обману", "🎭"], ["Аш'Зарот Попелястий", "m", "Король Полум'я", "🔥"],
+]
+const DRAGONS := ["Ігнісфер Багряний", "Морґлавр Крижаний", "Вермітракс Старий", "Сапфіра Буреносна", "Кальдерон Попільний"]
+const BREAK_KINDS := {
+	"goblin": "Гоблінська навала", "crypt": "Мерці зі склепу", "slime": "Слизовий потоп", "ruins": "Прокляті вартові",
+	"mine": "Кобольди з глибин", "tower": "Збожеволілі ґолеми", "dragon": "Виводок дракончиків", "beast": "Скажені звірі",
+	"spider": "Павуча навала", "bandit": "Розбійницьке повстання", "fey": "Шалений танок фей", "crystal": "Кришталеві ґолеми",
+	"ice": "Крижані привиди", "volcano": "Лавові елементалі", "pirate": "Піратський рейд", "sunken": "Глибоководні",
+}
+
+
+func _dk_init() -> void:
+	if not P.has("kings"):
+		P.kings = []
+		for i in HEAVENLY_KINGS.size():
+			P.kings.append({"i": i, "alive": true, "army": -1, "back": 0})
+		var r := Rng.new((wd.world_seed * 13 + 5) & Rng.M32)
+		P.next_king = 110 + r.rangei(0, 60)
+		P.next_break = 40 + r.rangei(0, 30)
+		P.next_dragon = 150 + r.rangei(0, 90)
+		P.next_rift = 60 + r.rangei(0, 40)
+		P.next_moon = 80 + r.rangei(0, 50)
+		P.next_offensive = 300 + r.rangei(0, 120)
+		P.moon_until = -1
+		P.rifts = []
+
+
+func _army_by_id(id: int):
+	for a in P.armies:
+		if int(a.id) == id:
+			return a
+	return null
+
+
+func _near_barony(x: float, y: float, skip_demon := true) -> Dictionary:
+	var best: Dictionary = {}
+	var bd := INF
+	for b in wd.baronies:
+		if skip_demon and is_demon(int(b.owner)):
+			continue
+		var d := Vector2(b.x - x, b.y - y).length()
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
+
+func blood_moon() -> bool:
+	return int(P.get("moon_until", -1)) >= int(P.day)
+
+
+func _dark_events(day: int, rng: Rng) -> void:
+	_dk_init()
+	var did := int(P.demon_id)
+	var moon := 1.35 if blood_moon() else 1.0
+	# Четверо Небесних Королів — генерали Володаря
+	for k in P.kings:
+		if int(k.army) >= 0 and _army_by_id(int(k.army)) == null:
+			var K: Array = HEAVENLY_KINGS[int(k.i)]
+			k.army = -1
+			k.alive = false
+			k.back = day + 300 + rng.rangei(0, 120)
+			log_event(day, "👑💥 %s, %s, одна з Чотирьох Небесних Королів… тобто один з… загалом — ПОВАЛЕНИЙ! «Я був найслабшим із чотирьох», — сказав(ла) наостанок." % [K[0], K[2]], "war", [])
+		elif not k.alive and day >= int(k.back):
+			k.alive = true
+			var K2: Array = HEAVENLY_KINGS[int(k.i)]
+			log_event(day, "🌑 Малдраґор воскресив %s (%s). Генерал повернувся злішим і з новою зачіскою." % [K2[0], K2[2]], "war", [])
+	if day >= int(P.next_king):
+		P.next_king = day + 80 + rng.rangei(0, 70)
+		var free: Array = P.kings.filter(func(k): return k.alive and int(k.army) < 0)
+		var targets := wd.baronies.filter(func(b): return b.type in ["capital", "city"] and not is_demon(int(b.owner)))
+		if not free.is_empty() and not targets.is_empty():
+			var k: Dictionary = rng.pick(free)
+			var K: Array = HEAVENLY_KINGS[int(k.i)]
+			var tg: Dictionary = rng.pick(targets)
+			var near := tg
+			for n in tg.adj:
+				if not is_demon(int(wd.baronies[n].owner)):
+					near = wd.baronies[n]
+			var size := roundf((4000 + day * 8 + rng.rangei(0, 2500)) * moon)
+			var a := _new_army(did, size, near.id, "%s %s — армія %s" % [K[3], K[2], K[0]], {"morale": 1.35, "bonus": 1.4, "icon": "demon", "born": day, "elite": true, "king": int(k.i)})
+			a.target = int(tg.id)
+			k.army = int(a.id)
+			log_event(day, "%s Небесний Король %s, %s, виступає на %s (%s)! Військо — %s. «Ку-ку-ку… тремтіть, смертні!»" % [K[3], K[0], K[2], tg.name, rname(int(tg.owner)), fmt(size)], "war", [tg.owner])
+	# Прорив підземелля: давно ніхто не чистив — монстри лізуть назовні
+	if day >= int(P.next_break):
+		P.next_break = day + 22 + rng.rangei(0, 25)
+		var cands := wd.dungeons.filter(func(d): return int(d.get("link", -1)) >= 0 and not d.final and day - int(d.get("hero_clear", -999)) > 60 and BREAK_KINDS.has(str(d.type)))
+		if not cands.is_empty():
+			var Dg: Dictionary = rng.pick(cands)
+			var B: Dictionary = wd.baronies[int(Dg.link)]
+			if not is_demon(int(B.owner)):
+				var size := roundf((500 + int(Dg.level) * 90 + day * 2 + rng.rangei(0, 600)) * moon)
+				_new_army(did, size, B.id, "%s з «%s»" % [BREAK_KINDS[str(Dg.type)], Dg.name], {"horde": true, "icon": str(Dg.type), "born": day, "brk": true})
+				Dg.hero_clear = day
+				log_event(day, "🚨 ПРОРИВ ПІДЗЕМЕЛЛЯ! %s вирвались із «%s» (%s) — під загрозою %s. Гільдії б'ють на сполох!" % [BREAK_KINDS[str(Dg.type)], Dg.name, fmt(size), B.name], "disaster", [B.owner])
+	# Древній дракон прокидається
+	if day >= int(P.next_dragon):
+		P.next_dragon = day + 140 + rng.rangei(0, 120)
+		var lairs := wd.dungeons.filter(func(d): return str(d.type) in ["dragon", "volcano"] and int(d.get("link", -1)) >= 0)
+		var at: Dictionary = wd.baronies[int(rng.pick(lairs).link)] if not lairs.is_empty() else rng.pick(wd.baronies.filter(func(b): return not is_demon(int(b.owner))))
+		if not at.is_empty() and not is_demon(int(at.owner)):
+			var nm: String = rng.pick(DRAGONS)
+			var size := roundf(2200 + day * 4 + rng.rangei(0, 1200))
+			_new_army(did, size, at.id, "🐉 Древній дракон %s" % nm, {"horde": true, "icon": "dragon", "born": day, "bonus": 2.2, "dragon": true})
+			log_event(day, "🐉 Над %s пролетіла тінь: прокинувся Древній дракон %s! Вівці зникають, лицарі пітніють, барди вже римують «дракон — закон»." % [at.name, nm], "disaster", [at.owner])
+	for a in P.armies:
+		if a.get("dragon", false) and a.path.is_empty() and rng.chance(0.08):
+			var B2: Dictionary = wd.baronies[int(a.node)]
+			if int(B2.dev) > 1 and not is_demon(int(B2.owner)):
+				B2.dev = int(B2.dev) - 1
+				log_event(day, "🔥 Дракон спалив поля біля %s. Розвиток падає, ціни на смажене м'ясо — теж." % B2.name, "disaster", [B2.owner])
+	# Розломи Темряви: з них щодесять днів лізуть біси, поки герої не запечатають
+	if day >= int(P.next_rift):
+		P.next_rift = day + 45 + rng.rangei(0, 40)
+		if P.rifts.size() < 4:
+			var ok := wd.baronies.filter(func(b): return not is_demon(int(b.owner)) and b.type in ["village", "town", "fortress"])
+			if not ok.is_empty():
+				var B3: Dictionary = rng.pick(ok)
+				var lvl := 10 + day / 30
+				P.rifts.append({"id": int(P.next_id), "node": int(B3.id), "hp": 60.0 + lvl * 8.0, "lvl": lvl, "born": day})
+				P.next_id = int(P.next_id) + 1
+				log_event(day, "🌀 Над %s (%s) розкрився Розлом Темряви! Звідти вже визирають роги. Потрібні сильні герої." % [B3.name, rname(int(B3.owner))], "disaster", [B3.owner])
+	for rf in P.rifts:
+		if (day - int(rf.born)) % 10 == 9:
+			var B4: Dictionary = wd.baronies[int(rf.node)]
+			var size := roundf((400 + int(rf.lvl) * 40 + (day - int(rf.born)) * 6) * moon)
+			_new_army(did, size, B4.id, "Біси з Розлому (%s)" % B4.name, {"horde": true, "icon": "demon", "born": day})
+	# Кривавий місяць — орди сильніші, мерці встають
+	if day >= int(P.next_moon):
+		P.next_moon = day + 70 + rng.rangei(0, 60)
+		P.moon_until = day + 5
+		log_event(day, "🌕🩸 Кривавий місяць! П'ять ночей орди лютують, мерці не сплять, а таверни зачиняються раніше.", "disaster", [])
+		var graves := wd.baronies.filter(func(b): return not is_demon(int(b.owner)) and b.type == "village")
+		for i in mini(2, graves.size()):
+			var G: Dictionary = rng.pick(graves)
+			_new_army(did, roundf(700 + day * 2 + rng.rangei(0, 500)), G.id, "Мерці Кривавого місяця (%s)" % G.name, {"horde": true, "icon": "graveyard", "born": day})
+	# Великий наступ Темряви — кілька легіонів одразу, королівства єднаються
+	if day >= int(P.next_offensive):
+		P.next_offensive = day + 280 + rng.rangei(0, 160)
+		var coast := wd.baronies.filter(func(b): return b.coastal and not is_demon(int(b.owner)) and b.type != "capital")
+		var n := 0
+		for i in 3:
+			if coast.is_empty():
+				break
+			var at2: Dictionary = rng.pick(coast)
+			_new_army(did, roundf((3000 + day * 7 + rng.rangei(0, 2500)) * moon), at2.id, "Легіон Великого Наступу №%d" % (i + 1), {"morale": 1.2, "icon": "demon", "born": day})
+			n += 1
+		if n > 0:
+			var alive_r: Array = P.realms.filter(func(r): return not r.dead and not is_demon(r.id))
+			for a2 in alive_r:
+				for b2 in alive_r:
+					if a2.id < b2.id:
+						add_rel(a2.id, b2.id, 12)
+			log_event(day, "☄️ ВЕЛИКИЙ НАСТУП ТЕМРЯВИ! Малдраґор кинув %d легіони одночасно. Королівства тимчасово забули сварки — «спершу демони, потім пиріжки»." % n, "war", [])
 
 
 # ---------------------------------------------------------------- tick
@@ -1414,7 +1576,8 @@ func restore(data: Dictionary) -> void:
 ## JSON повертає всі числа як float — повертаємо цілим числам цілий тип (індекси, id, дні).
 const _INT_KEYS := ["seq", "n", "id", "realm", "node", "target", "day", "start", "battles", "leader_a", "leader_d", "next_id",
 	"demon_id", "empire_id", "next_invasion", "next_horde", "next_hero", "wins", "losses", "levy", "age", "since", "number",
-	"w", "l", "lvl", "xp", "rest", "kills", "cleared", "died_day", "goal_id", "fame", "born"]
+	"w", "l", "lvl", "xp", "rest", "kills", "cleared", "died_day", "goal_id", "fame", "born",
+	"next_king", "next_break", "next_dragon", "next_rift", "next_moon", "next_offensive", "moon_until", "back", "army", "king", "i", "guild", "lead", "spouse", "gp", "rank", "gear", "gold", "quests", "hero_clear"]
 const _INT_ARRAYS := ["attackers", "defenders", "alliances", "trade", "path", "realms", "truces"]
 
 

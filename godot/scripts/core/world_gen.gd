@@ -610,16 +610,25 @@ func _make_realms(wd: WorldData, rng: Rng, seed_in: int) -> void:
 	wd.demon_land = demon_l.lid if demon_l != null else -1
 	# імена, ієрархія
 	var used_names := {}
+	var used_anime := {}
+	# v0.38: назви — анімешні з окремого RNG; старий генератор крутиться далі, щоб мапа лишилась тією самою
+	var arng := Rng.new((seed_in * 2654435761 + 1234567) & Rng.M32)
 	var uname := func(culture: String) -> String:
 		var n := Defs.make_name(rng, culture)
 		var t := 0
 		while used_names.has(n) and t < 30:
 			n = Defs.make_name(rng, culture)
 			t += 1
-		if used_names.has(n):
-			n += " " + ["Нижній", "Верхній", "Старий", "Новий", "Малий"][used_names.size() % 5]
 		used_names[n] = true
-		return n
+		var an := Defs.anime_name(arng, culture)
+		var t2 := 0
+		while used_anime.has(an) and t2 < 40:
+			an = Defs.anime_name(arng, culture)
+			t2 += 1
+		if used_anime.has(an):
+			an += " " + ["Шін", "Кьо", "Ко", "Дай", "Ніші"][used_anime.size() % 5]
+		used_anime[an] = true
+		return an
 	var empire_id := -1
 	for ri in groups.size():
 		if groups[ri].kind == "empire":
@@ -1026,4 +1035,5 @@ func _assign_danger(wd: WorldData, rng: Rng) -> void:
 		elif d.landmark >= 0:
 			d.name = "%s (%s)" % [d.base_name, wd.landmarks[d.landmark].name]
 		else:
-			d.name = "%s %s" % [d.base_name, Defs.make_name(rng, culture)]
+			Defs.make_name(rng, culture)
+			d.name = "%s %s" % [d.base_name, Defs.anime_name(Rng.new((int(d.id) * 7919 + int(d.cell)) & Rng.M32), culture)]

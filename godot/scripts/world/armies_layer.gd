@@ -65,6 +65,10 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO)
 		var bob := sin(t * 3.0 + int(a.id)) * u * 0.06 if not a.path.is_empty() else 0.0
 		var c := p + Vector2(0, -u * 0.4 + bob)
+		if a.get("elite", false) or a.get("dragon", false):
+			var gc := Color("#ffd36e") if a.get("elite", false) else Color("#ff5a2a")
+			draw_arc(c, u * 1.05, 0, TAU, 28, Color(gc, 0.55 + 0.3 * sin(t * 5.0)), 2.6 / z, true)
+			draw_circle(c, u * 1.25, Color(gc, 0.12))
 		if demon:
 			var dc := Color("#3a0a12") if not a.horde else Color("#3b2350")
 			draw_circle(c, u * 0.72, Color(1, 0.25, 0.1, 0.35 + 0.15 * sin(t * 4.0)))
@@ -94,12 +98,24 @@ func _draw() -> void:
 		if z >= 1.0:
 			label = "%s · %s" % [a.name, label]
 		labels.append([p + Vector2(0, u * 0.55), label, 13, Color("#ffd0d0") if demon else Color("#fff2c2"), false])
+	# v0.38: Розломи Темряви — фіолетові вири
+	for rf in pol.P.get("rifts", []):
+		var RB: Dictionary = pol.wd.baronies[int(rf.node)]
+		var rp := Vector2(RB.x + 0.5, RB.y - 1.2)
+		if not vr.has_point(rp * cell) or not _seen(rp):
+			continue
+		var ru := cell * 1.1 * k
+		for i in 3:
+			var a0 := t * (1.5 + i * 0.6) + i * 2.1
+			draw_arc(rp * cell, ru * (0.5 + i * 0.3), a0, a0 + PI * 1.3, 18, Color(0.7, 0.3, 1.0, 0.75 - i * 0.18), (2.4 - i * 0.5) / z, true)
+		draw_circle(rp * cell, ru * 0.3, Color(0.15, 0.0, 0.25, 0.9))
+		labels.append([rp * cell + Vector2(0, ru * 1.2), "🌀 Розлом Темряви · рів. %d" % int(rf.lvl), 12, Color("#d8a8ff"), false])
 	# мандрівні герої
 	for h in pol.P.heroes:
 		if not h.alive:
 			continue
 		var pc := pol.moving_pos(int(h.node), h.path, minf(0.999, float(h.prog) + frac * float(h.get("step", 0.0))))
-		pc += Vector2(0.9, -0.7)
+		pc += Vector2(0.9 + float(int(h.id) % 3) * 0.45 if int(h.get("lead", -1)) >= 0 else 0.9, -0.7 + float(int(h.id) % 2) * 0.4 if int(h.get("lead", -1)) >= 0 else -0.7)
 		var p := pc * cell
 		if not vr.has_point(p) or not _seen(pc):
 			continue
@@ -118,8 +134,9 @@ func _draw() -> void:
 		draw_arc(hp + Vector2(0, -u * 0.55), u * 0.44, PI, TAU, 10, col, u * 0.25)
 		var sw := sin(t * 7.0 + int(h.id)) * 0.4 if walking else 0.0
 		draw_line(hp + Vector2(u * 0.5, u * 0.2), hp + Vector2(u * 0.5, u * 0.2) + Vector2.from_angle(-1.2 + sw) * u * 1.1, Color("#e8eef8"), u * 0.16, true)
-		if z >= 1.0:
-			labels.append([p + Vector2(0, u * 1.3), "%s%s (рів. %d)" % ["⚔️ " if h.rival else "", h.name, h.lvl], 12, col, false])
+		if z >= 1.0 and int(h.get("lead", -1)) < 0:
+			var pn: String = " · «%s»" % h.pname if str(h.get("pname", "")) != "" and pol.P.heroes.any(func(x): return x.alive and int(x.get("lead", -1)) == int(h.id)) else ""
+			labels.append([p + Vector2(0, u * 1.3), "%s%s (рів. %d, %s)%s" % ["⚔️ " if h.rival else "", h.name, h.lvl, Heroes.rank_name(h), pn], 12, col, false])
 	# мандрівні зграї монстрів
 	for r in Roamers.list():
 		var pc := Vector2(float(r.x), float(r.y))

@@ -16,6 +16,8 @@
 | M | мапа світу (клік — прокласти шлях) |
 | Tab | політична мапа |
 | K | королівства: правителі, казна, війни, союзи |
+| R | герої Дивосвіту: гільдії, ранги, загони, квести, «🎯 Стежити» |
+| Z | загрози Темряви: Небесні Королі, розломи, дракони, орди |
 | J | хроніка світу |
 | Q | журнал квестів (сюжет, прохання містян, гільдія) |
 | I | спорядження |
@@ -67,7 +69,7 @@ godot --headless --path godot --export-release "Windows Desktop" Dyvosvit.exe
 | `scripts/core/world_gen.gd` | генерація світу 540×370 (порт `src/js/world.js`): рельєф (FastNoiseLite), річки, баронства, королівства → герцогства → графства, дороги (AStarGrid2D), пам'ятки, підземелля, небезпека |
 | `scripts/core/world_data.gd` | дані світу + пошук шляху для героя |
 | `scripts/sim/politics.gd` | ШІ королівств (порт `politics.js`): економіка, дипломатія, війни, армії, облоги, династії, катастрофи, демони й орди; стан `P` — у сейві (`state.politics`) |
-| `scripts/sim/heroes.gd` | мандрівні НПС-герої й суперники-ісекайники |
+| `scripts/sim/heroes.gd` | мандрівні НПС-герої й суперники-ісекайники; v0.38 — гільдії й ранги F–S, квести, загони, шлюби, дуелі, пенсія |
 | `scripts/world/armies_layer.gd` | армії, герої та битви на мапі |
 | `scripts/core/classes.gd` | 6 класів: характеристики, звичайний удар (`basic`), по 6 навичок (типи: arc, nova, projectile, fan, aoe_at, meteor, cloud, heal, shield, buff, blink, charge); слоти Q/F/V/G — `slots(p)`/`assign` (`p.skill_slots`), вікно — `hud.open_skills` (B) |
 | `scripts/core/origin.gd` | походження: стать (`p.gender`, арт `hero_art`), раси `RACES` і благословення `BLESSINGS` (`p.race`, `p.bless`), бонуси `mul(p, key)` — враховуються в `Player.max_hp/max_mp/atk/def/crit/add_xp`, швидкості й перезарядці в підземеллі |

@@ -327,7 +327,7 @@ func set_player(text: String) -> void:
 
 
 func set_clock(text: String) -> void:
-	_clock.text = text + Weather.tag()
+	_clock.text = text + Weather.tag() + (" · 🌕🩸" if world != null and world.pol != null and world.pol.blood_moon() else "")
 
 
 func set_tracker(text: String) -> void:
@@ -5030,8 +5030,8 @@ var _actionbar: PanelContainer
 func _build_actionbar() -> void:
 	_actionbar = PanelContainer.new()
 	_actionbar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_actionbar.position = Vector2(-300, 12)
-	_actionbar.custom_minimum_size = Vector2(600, 0)
+	_actionbar.position = Vector2(-380, 12)
+	_actionbar.custom_minimum_size = Vector2(760, 0)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color("#1f1838", 0.86)
 	sb.border_color = Color("#ff9ecf", 0.7)
@@ -5049,7 +5049,8 @@ func _build_actionbar() -> void:
 	h.add_theme_constant_override("separation", 6)
 	_actionbar.add_child(h)
 	for a in [["👑", "P", "Престол: шляхи, дипломатія, інтриги, війна, амбіції"], ["⚖️", "Y", "Торгівля: ринок, ціни, каравани, майстерні"], ["🏰", "L", "Володіння"],
-			["🗺️", "M", "Мапа світу"], ["📜", "Q", "Квести й сюжет"], ["🎒", "I", "Герой і спорядження"], ["📖", "J", "Хроніка світу"]]:
+			["🗺️", "M", "Мапа світу"], ["📜", "Q", "Квести й сюжет"], ["🎒", "I", "Герой і спорядження"], ["📖", "J", "Хроніка світу"],
+			["🌟", "R", "Герої Дивосвіту: гільдії, загони, квести"], ["☠️", "Z", "Загрози Темряви: генерали, розломи, дракони, орди"]]:
 		var b := Button.new()
 		b.text = "%s %s" % [a[0], a[1]]
 		b.tooltip_text = "%s (%s)" % [a[2], a[1]]
@@ -5079,6 +5080,10 @@ func _quick(key: String) -> void:
 			open_inventory()
 		"J":
 			open_chronicle()
+		"R":
+			open_heroes()
+		"Z":
+			open_threats()
 
 
 
@@ -5103,3 +5108,210 @@ func open_tactics(a: Dictionary) -> void:
 		world._update_near()
 		world.armies_layer.queue_redraw())
 	_show_overlay(t, 0.0, false)
+
+
+
+# ---------------------------------------------------------------- v0.38: герої світу й загрози Темряви
+
+const HEROES_TABS := [["all", "⭐ Усі"], ["party", "🤝 Загони"], ["top", "🏆 Слава"], ["gone", "🕯️ Полеглі й на спокої"]]
+
+
+func _pill_tabs(v: VBoxContainer, tabs: Array, cur: String, cb: Callable) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 6)
+	v.add_child(row)
+	for t in tabs:
+		var b := Button.new()
+		b.text = t[1]
+		b.toggle_mode = true
+		b.button_pressed = t[0] == cur
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 16)
+		var id: String = t[0]
+		b.pressed.connect(func(): cb.call(id))
+		row.add_child(b)
+
+
+func _card(parent: Control, accent: Color) -> VBoxContainer:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#2a2148", 0.92)
+	sb.border_color = Color(accent, 0.75)
+	sb.border_width_left = 5
+	sb.set_corner_radius_all(12)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	pc.add_theme_stylebox_override("panel", sb)
+	parent.add_child(pc)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	pc.add_child(v)
+	return v
+
+
+func _follow_btn(row: HBoxContainer, kind: String, id: int) -> void:
+	var b := Button.new()
+	b.text = "🎯 Стежити"
+	b.tooltip_text = "Ціль з'явиться в трекері (N — прокласти шлях)"
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 15)
+	b.pressed.connect(func():
+		Nav.follow(kind, id)
+		toast("🎯 Стежимо! Ціль — у трекері, N — прокласти шлях.", Game.C_ACCENT2))
+	row.add_child(b)
+
+
+## Енциклопедія героїв (як у Bannerlord): хто де, у якій гільдії й загоні, що зараз робить.
+func open_heroes(tab: String = "all") -> void:
+	var pol: Politics = world.pol
+	var pv := _vbox_panel("🌟 Герої Дивосвіту", 1060)
+	var v: VBoxContainer = pv[1]
+	pv[0].theme = ThroneUI.theme()
+	var alive: Array = pol.P.heroes.filter(func(h): return h.alive)
+	var parties := alive.filter(func(h): return int(h.get("lead", -1)) < 0 and not Heroes.members(pol, h).is_empty())
+	var guilded := alive.filter(func(h): return int(h.get("guild", -1)) >= 0).size()
+	v.add_child(Game.make_label("Живих героїв: %d · у гільдіях: %d · загонів: %d · S/A-ранг: %d" % [alive.size(), guilded, parties.size(),
+		alive.filter(func(h): return int(h.get("rank", 0)) >= 5).size()], 17, Color("#ffd6ec"), 3))
+	_pill_tabs(v, HEROES_TABS, tab, open_heroes)
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(1020, 540)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var lst := VBoxContainer.new()
+	lst.add_theme_constant_override("separation", 6)
+	lst.custom_minimum_size.x = 990
+	sc.add_child(lst)
+	var arr: Array
+	match tab:
+		"party":
+			arr = parties
+		"top":
+			arr = alive.duplicate()
+			arr.sort_custom(func(a, b): return int(a.fame) > int(b.fame))
+			arr = arr.slice(0, 25)
+		"gone":
+			arr = pol.P.heroes.filter(func(h): return not h.alive)
+		_:
+			arr = alive.duplicate()
+			arr.sort_custom(func(a, b): return int(a.lvl) > int(b.lvl))
+	if arr.is_empty():
+		lst.add_child(Game.make_label("Тут поки порожньо. Таверни чекають на нові легенди.", 18, Color(1, 1, 1, 0.6)))
+	for h in arr:
+		var col := Color("#ff8fd0") if h.rival else (Color("#ffd36e") if int(h.get("rank", 0)) >= 5 else Color("#9fd8ff"))
+		var cv := _card(lst, col)
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 10)
+		cv.add_child(top)
+		var nm := Game.make_label("%s%s — %s %s, рів. %d · ранг %s" % ["⚔️ " if h.rival else "", h.name, Defs.HERO_CLASSES.get(h.cls, "герой"),
+			"♀" if h.female else "♂", int(h.lvl), Heroes.rank_name(h)], 18, col, 3)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(nm)
+		if h.alive:
+			_follow_btn(top, "hero", int(h.id))
+		var lines: Array = []
+		if h.alive:
+			lines.append("📍 %s" % h.get("doing", "мандрує"))
+		elif h.get("retired", false):
+			lines.append("🌅 На заслуженому відпочинку")
+		else:
+			lines.append("🕯️ Загинув(ла) на %d-й день" % (int(h.died_day) + 1))
+		var team: Array = Heroes.members(pol, h)
+		var party_s := ""
+		if not team.is_empty():
+			party_s = " · 🤝 загін «%s»: %s" % [h.pname, ", ".join(team.map(func(x): return str(x.name)))]
+		elif int(h.get("lead", -1)) >= 0:
+			party_s = " · 🤝 у загоні"
+		lines.append("📋 %s · 🎂 %d р. · 💰 %d · 🛡️ спорядження +%d%s" % [Heroes.guild_name(pol, h), int(h.get("age", 20)), int(h.get("gold", 0)), int(h.get("gear", 0)), party_s])
+		var spouse_s := ""
+		if int(h.get("spouse", -1)) >= 0:
+			for x in pol.P.heroes:
+				if int(x.id) == int(h.spouse):
+					spouse_s = " · 💍 %s" % x.name
+		lines.append("🌟 слава %d · 🗡️ підземель %d · 📜 квестів %d · ⚔️ ворогів %d%s" % [int(h.fame), int(h.cleared), int(h.get("quests", 0)), int(h.kills), spouse_s])
+		for ln in lines:
+			var l := Game.make_label(ln, 15, Color(1, 1, 1, 0.85), 2)
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			cv.add_child(l)
+	var close := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0])
+	close.grab_focus.call_deferred()
+
+
+## Загрози Темряви (як «Загроза Хаосу» в Total War): генерали, дракони, розломи, орди, Кривавий місяць.
+func open_threats() -> void:
+	var pol: Politics = world.pol
+	pol._dk_init()
+	var wd: WorldData = world.wd
+	var day := int(pol.P.day)
+	var pv := _vbox_panel("☠️ Загрози Темряви", 1000)
+	var v: VBoxContainer = pv[1]
+	pv[0].theme = ThroneUI.theme()
+	var dark: Array = pol.P.armies.filter(func(a): return pol.is_demon(int(a.realm)))
+	var total := 0.0
+	for a in dark:
+		total += float(a.size)
+	var lvl := clampi(int(total / 6000.0) + pol.P.rifts.size(), 0, 10)
+	var bar := ProgressBar.new()
+	bar.max_value = 10
+	bar.value = lvl
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(900, 18)
+	v.add_child(Game.make_label("Рівень загрози: %d/10 — %s · військ Темряви: %s%s" % [lvl, ["спокій", "тихо", "тривожно", "тривожно", "небезпечно", "небезпечно", "дуже небезпечно", "жах", "жах", "апокаліпсис", "Люмі ховається під стіл"][lvl],
+		Politics.fmt(total), " · 🌕🩸 КРИВАВИЙ МІСЯЦЬ (ще %d дн.)" % (int(pol.P.moon_until) - day + 1) if pol.blood_moon() else ""], 18, Color("#ffb3c8"), 3))
+	v.add_child(bar)
+	if int(pol.P.next_offensive) - day <= 30:
+		v.add_child(Game.make_label("🕵️ Шпигуни шепочуть: Малдраґор готує Великий наступ — десь за %d днів!" % maxi(1, int(pol.P.next_offensive) - day), 16, Color("#ffd36e"), 2))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(960, 520)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var lst := VBoxContainer.new()
+	lst.add_theme_constant_override("separation", 6)
+	lst.custom_minimum_size.x = 930
+	sc.add_child(lst)
+	lst.add_child(Game.make_label("👑 Четверо Небесних Королів", 20, Game.C_GOLD, 3))
+	for k in pol.P.kings:
+		var K: Array = Politics.HEAVENLY_KINGS[int(k.i)]
+		var cv := _card(lst, Color("#ffd36e") if k.alive else Color(0.6, 0.6, 0.6))
+		var row := HBoxContainer.new()
+		cv.add_child(row)
+		var st := "у поході!" if int(k.army) >= 0 else ("чекає наказу в Цитаделі" if k.alive else "повалений (воскресне на %d-й день)" % (int(k.back) + 1))
+		var l := Game.make_label("%s %s — %s · %s" % [K[3], K[0], K[2], st], 17, Color.WHITE if k.alive else Color(1, 1, 1, 0.5), 2)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		if int(k.army) >= 0:
+			_follow_btn(row, "army", int(k.army))
+	lst.add_child(Game.make_label("🌀 Розломи Темряви", 20, Color("#d8a8ff"), 3))
+	if pol.P.rifts.is_empty():
+		lst.add_child(Game.make_label("Розломів немає. Небо чисте, птахи співають.", 16, Color(1, 1, 1, 0.6)))
+	for rf in pol.P.rifts:
+		var B: Dictionary = wd.baronies[int(rf.node)]
+		var cv2 := _card(lst, Color("#b070ff"))
+		var row2 := HBoxContainer.new()
+		cv2.add_child(row2)
+		var l2 := Game.make_label("Розлом біля %s (%s) · рів. %d · міцність %d · відкритий %d дн. — біси лізуть щодесять днів" % [B.name, pol.rname(int(B.owner)), int(rf.lvl), int(rf.hp), day - int(rf.born)], 16, Color.WHITE, 2)
+		l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row2.add_child(l2)
+		_follow_btn(row2, "rift", int(rf.id))
+	lst.add_child(Game.make_label("🐉 Дракони, орди й легіони", 20, Color("#ffb37a"), 3))
+	dark.sort_custom(func(a, b): return float(a.size) > float(b.size))
+	if dark.is_empty():
+		lst.add_child(Game.make_label("Жодного війська Темряви на мапі. Підозріло…", 16, Color(1, 1, 1, 0.6)))
+	for a in dark.slice(0, 30):
+		var B2: Dictionary = wd.baronies[int(a.node)]
+		var acc := Color("#ff5a2a") if a.get("dragon", false) else (Color("#ffd36e") if a.get("elite", false) else (Color("#9a70d0") if a.horde else Color("#ff6a6a")))
+		var cv3 := _card(lst, acc)
+		var row3 := HBoxContainer.new()
+		cv3.add_child(row3)
+		var l3 := Game.make_label("%s · %s бійців · біля %s (%s)" % [a.name, Politics.fmt(float(a.size)), B2.name, pol.rname(int(B2.owner))], 16, Color.WHITE, 2)
+		l3.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row3.add_child(l3)
+		_follow_btn(row3, "army", int(a.id))
+	var close := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0])
+	close.grab_focus.call_deferred()

@@ -707,6 +707,10 @@ func _announce_news() -> void:
 	for i in range(fresh.size() - 1, -1, -1):
 		var e: Dictionary = fresh[i]
 		var important: bool = e.type in ["war", "peace", "dynasty"] or (my_realm >= 0 and e.realms.has(my_realm) and e.type in ["siege", "battle", "disaster"])
+		var t: String = e.text
+		if t.contains("ВЕЛИКИЙ НАСТУП") or t.contains("Кривавий місяць!") or t.contains("ПРОРИВ ПІДЗЕМЕЛЛЯ") and e.realms.has(my_realm):
+			hud.banner("☠️ Загроза Темряви!", t.substr(0, 140))
+			Audio.sfx("thunder")
 		if important and shown < 2:
 			hud.toast(e.text, _news_color(e.type), 7.0)
 			shown += 1
@@ -1570,6 +1574,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud.open_land({})
 			KEY_K:
 				hud.open_kingdoms()
+			KEY_R:
+				hud.open_heroes()
+			KEY_Z:
+				hud.open_threats()
 			KEY_U:
 				hud.open_hearts()
 			KEY_C:
@@ -1593,6 +1601,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v38":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v38(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v37":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v37(tree, Player.ensure(Game.state))
@@ -1938,6 +1951,7 @@ func _selftest() -> void:
 	await _selftest_v35(tree, pl2)
 	await _selftest_v36(tree, pl2)
 	await _selftest_v37(tree, pl2)
+	await _selftest_v38(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -3585,3 +3599,54 @@ func _selftest_v37(tree: SceneTree, pl: Dictionary) -> void:
 	var tac_ok: bool = units0 >= 6 and float(a.size) < size0 and not hud.is_modal()
 	Selftest.step("v37_tactics", tac_ok, "стеків %d · ворог %d → %d · вікно закрито %s" % [units0, int(size0), int(a.size), not hud.is_modal()])
 	hud.close_overlay()
+
+
+
+## v0.38: живі герої (гільдії, загони, квести), події Темряви, анімешні назви, вікна «Герої» й «Загрози».
+func _selftest_v38(tree: SceneTree, _pl: Dictionary) -> void:
+	var anime := 0
+	for b in wd.baronies:
+		for root in ["ґа", "мура", "яма", "сато", "-но-", "дзі", "сава", "міне", "ґава", "бара", "тані", "хама"]:
+			if str(b.name).contains(root):
+				anime += 1
+				break
+	var names_ok := anime > wd.baronies.size() / 2
+	pol._dk_init()
+	var d0 := int(pol.P.day)
+	for k in ["next_king", "next_break", "next_dragon", "next_rift", "next_moon", "next_offensive"]:
+		pol.P[k] = d0 + 1
+	var seq0 := int(pol.P.get("seq", 0))
+	for i in 60:
+		pol.tick(d0 + 1 + i)
+	var kings_out: bool = pol.P.kings.any(func(k): return int(k.army) >= 0 or not k.alive)
+	var events_ok: bool = kings_out and pol.P.chronicle.any(func(e): return str(e.text).contains("ПРОРИВ")) and pol.P.chronicle.any(func(e): return str(e.text).contains("Древній дракон")) \
+		and pol.P.chronicle.any(func(e): return str(e.text).contains("Кривавий місяць")) and pol.P.chronicle.any(func(e): return str(e.text).contains("ВЕЛИКИЙ НАСТУП"))
+	var alive: Array = pol.P.heroes.filter(func(h): return h.alive)
+	var guilded := alive.filter(func(h): return int(h.get("guild", -1)) >= 0).size()
+	var partied := alive.filter(func(h): return int(h.get("lead", -1)) >= 0).size()
+	var quests := 0
+	for h in pol.P.heroes:
+		quests += int(h.get("quests", 0))
+	var heroes_ok := alive.size() >= 26 and guilded >= alive.size() / 3 and quests > 0
+	Selftest.step("v38_living_world", names_ok and events_ok and heroes_ok,
+		"анімешних назв %d/%d · героїв %d (у гільдіях %d, у загонах %d, квестів %d) · розломів %d · подій +%d" % [anime, wd.baronies.size(), alive.size(), guilded, partied, quests, pol.P.rifts.size(), int(pol.P.seq) - seq0])
+	hud.open_heroes()
+	await tree.create_timer(0.45).timeout
+	Selftest.shot(self, "38a_heroes")
+	hud.open_heroes("party")
+	await tree.create_timer(0.35).timeout
+	Selftest.shot(self, "38b_parties")
+	hud.open_threats()
+	await tree.create_timer(0.45).timeout
+	Selftest.shot(self, "38c_threats")
+	hud.close_overlay()
+	var a0: Array = pol.P.armies.filter(func(a): return pol.is_demon(int(a.realm)))
+	if not a0.is_empty():
+		Nav.follow("army", int(a0[0].id))
+	var fg := Nav.follow_goal(wd)
+	Selftest.step("v38_follow", a0.is_empty() or not fg.is_empty(), str(fg.get("name", "—")))
+	_update_near()
+	armies_layer.queue_redraw()
+	await tree.create_timer(0.3).timeout
+	Selftest.shot(self, "38d_map")
+	Game.state.erase("nav_follow")
