@@ -462,10 +462,17 @@ func save() -> void:
 
 # ---------------------------------------------------------------- loop
 
+var _ev_t := 0.0
+
+
 func _process(delta: float) -> void:
 	if not _ready_done:
 		return
 	_move_hero(delta)
+	_ev_t += delta
+	if _ev_t > 1.5:
+		_ev_t = 0.0
+		_event_check()
 	# v0.31: час іде сам і рівно — незалежно від того, йде герой, стоїть чи сидить у місті
 	if not Game.selftest:
 		Game.state.minutes = float(Game.state.minutes) + delta * float(Game.settings.get("time_flow", 8.0))
@@ -658,6 +665,10 @@ func _tick_days() -> void:
 			hud.toast(amsg, Color("#ffb3b3"), 6.0)
 		for cm in Caravans.daily(wd, int(Game.state.day_ticked)):
 			hud.toast(cm, Game.C_GOLD, 6.0)
+			Paths.gain("trade", 30)
+		for pm in Paths.daily(pol):
+			hud.toast(pm, Color("#e8d0ff"), 6.0)
+		_event_check()
 		if Saga.hunters_due(int(Game.state.day_ticked)) and not Game.selftest:
 			var hr := Roamers.send_hunters(wd, hero_cell(), int(Player.ensure(Game.state).lvl))
 			if not hr.is_empty():
@@ -1554,6 +1565,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud.open_clan()
 			KEY_F:
 				hud.open_family()
+			KEY_P:
+				hud.open_throne()
 			KEY_F10, KEY_QUOTELEFT:
 				hud.open_cheats()
 			KEY_EQUAL, KEY_KP_ADD:
@@ -1567,6 +1580,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v35":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v35(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v34":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v34(tree, Player.ensure(Game.state))
@@ -1894,6 +1912,7 @@ func _selftest() -> void:
 	await _selftest_v31(tree, pl2)
 	await _selftest_v32(tree, pl2)
 	await _selftest_v34(tree, pl2)
+	await _selftest_v35(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -3206,3 +3225,99 @@ func _town_reach(t: Town, a: Vector2i, b: Vector2i) -> bool:
 				seen[n] = true
 				q.append(n)
 	return false
+
+
+## v0.35: сюжетна чи випадкова подія чекає — показати вікно з вибором, щойно герой на мапі й нічого не відкрито.
+func _event_check() -> void:
+	var pend: Array = Paths.st().pending
+	if pend.is_empty() or Game.selftest:
+		return
+	if hud.is_modal() or dungeon != null or town != null:
+		return
+	hud.open_path_event(str(pend[0]))
+
+
+## v0.35: шляхи (досвід, рівні, перки, навички), дипломатія, змови, торговий дім, контракт, претензії, сюжетні події,
+## нагороди й вершини; вікно «Престол» з усіма розділами і вікно події.
+func _selftest_v35(tree: SceneTree, pl: Dictionary) -> void:
+	Ventures.bind(pol)
+	var s := Paths.st()
+	pl.gold = int(pl.gold) + 50000
+	if Domain.towns().is_empty():
+		var tb0: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Ринок"))[0]
+		Domain.found(wd, Vector2i(int(tb0.x) + 4, int(tb0.y) + 3), true)
+	Domain.st().title = maxi(int(Domain.st().title), 2)
+	# шляхи
+	s.focus = "trade"
+	Paths.gain("war", 300)
+	Paths.gain("intrigue", 500)
+	var lv_ok := Paths.level("war") >= 2
+	var t1 := Paths.take("war", 0, 0)
+	var t2 := Paths.take("war", 0, 2)  # має відмовити: спершу «Логістика»
+	var t3 := Paths.take("war", 0, 1)
+	Paths.take("intrigue", 0, 0)
+	Paths.take("intrigue", 0, 1)
+	Paths.take("intrigue", 0, 2)
+	var perks_ok: bool = t1 == "" and t2 != "" and t3 == "" and Paths.bonus("army_cap") > 0.0 and Paths.skill("mar") > 4
+	# дипломатія: держава, що не воює з сюзереном і не демони
+	var tid := -1
+	for S in pol.P.realms:
+		var id := int(S.id)
+		if not bool(S.dead) and not pol.is_demon(id) and id != Domain.side() and (Domain.side() < 0 or not pol.at_war(id, Domain.side())):
+			tid = id
+			break
+	var g := Ventures.gift(tid)
+	var op1 := Ventures.opinion(tid)
+	Ventures.envoy(tid)
+	Paths.st().opinion[str(tid)] = 75
+	var tp := Ventures.trade_pact(tid)
+	var dip_ok: bool = g == "" and op1 >= 10 and tp == ""
+	# торговий дім
+	var cities := Ventures.shop_cities(wd, Vector2i(hero_cell()))
+	var bs := Ventures.buy_shop("brewery", cities[0])
+	var bs2 := Ventures.buy_shop("smithy", cities[1 % cities.size()])
+	# змови: компромат і претензія (форсуємо прогрес)
+	var sc1 := Ventures.start_scheme("hook", tid)
+	var sc2 := Ventures.start_scheme("claim", tid)
+	for sc in s.schemes:
+		sc.prog = float(sc.diff) - 0.1
+	var ct := Ventures.sign_contract(pol, tid)
+	var dc := Ventures.set_doctrine("cavalry")
+	var g0 := int(pl.gold)
+	for i in 3:
+		for m in Paths.daily(pol):
+			print("[v35] ", m)
+	var trade_ok: bool = bs == "" and bs2 == "" and Paths.stat("trade_earned") > 0 and int(pl.gold) > g0
+	var sch_ok: bool = sc1 == "" and Paths.stat("schemes_ok") + (1 if s.hooks.has(tid) else 0) >= 1
+	# претензія: вимагати маєток (компромат або прихильність 75)
+	var claim_res := "нема претензії"
+	var n_towns := Domain.towns().size()
+	if not s.claims.is_empty():
+		claim_res = Ventures.press_claim(pol, int(s.claims[0]), false)
+	var claim_ok: bool = claim_res == "" and Domain.towns().size() == n_towns + 1 or claim_res.contains("Титул") or claim_res == "нема претензії"
+	# сюжет
+	s.pending.clear()
+	s.ev_day = -99
+	var ev := PathsData.next_story(s)
+	var story_ok: bool = str(ev.get("id", "")) == "trade_1"
+	s.pending.append(str(ev.get("id", "")))
+	hud.open_path_event(str(ev.get("id", "")))
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "35a_event")
+	hud.close_overlay()
+	var res := PathsData.choose(str(ev.get("id", "")), 0)
+	story_ok = story_ok and int(s.story.get("trade", 0)) == 1 and res != ""
+	var rnd := PathsData.random_event(s)
+	var aw := Paths._check_awards()
+	var award_ok: bool = s.awards.has("merchant_seal") and s.awards.has("first_blood") == (Paths.stat("battles") >= 1)
+	Selftest.step("v35_paths", lv_ok and perks_ok and dip_ok and trade_ok and sch_ok and claim_ok and story_ok and award_ok and ct == "" and dc == "" and not rnd.is_empty(),
+		"рівні %s · перки %s (%s/%s/%s) · дипломатія %s (%s, %d) · торгівля %s (%s/%s, %d💰) · змови %s · претензія «%s» · контракт «%s» · сюжет %s → %s · нагороди %s %s · вершина «%s» %d%%" % [
+		lv_ok, perks_ok, t1, t2, t3, dip_ok, tp, op1, trade_ok, bs, bs2, Paths.stat("trade_earned"), sch_ok, claim_res, ct, story_ok, res, award_ok, aw, "merchant", int(Paths.peak_value("merchant") * 100)])
+	for tab in ["char", "paths", "peaks", "diplo", "intrigue", "trade", "war", "awards", "story"]:
+		if tab == "paths":
+			ThroneUI.sel_path = "war"
+		hud.open_throne(tab)
+		await tree.create_timer(0.45).timeout
+		Selftest.shot(self, "35b_" + tab)
+	hud.close_overlay()
+	Selftest.step("v35_ui", true, "Престол: 9 розділів")

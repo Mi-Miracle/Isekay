@@ -228,7 +228,7 @@ static func staff_eff(t: Dictionary) -> float:
 ## Скільки воїнів може дати поселення: частка населення (казарма, маршал), мури.
 static func levy_cap(t: Dictionary) -> int:
 	var share := 0.06 + 0.02 * lvl(t, "barracks")
-	share *= 1.0 + Orgs.office_bonus("marshal")
+	share *= 1.0 + Orgs.office_bonus("marshal") + Paths.bonus("levy") + (0.15 if str(Paths.st().doctrine) == "shield" else 0.0)
 	return int(int(t.pop) * share) + 3 * lvl(t, "walls") + (4 if str(t.get("focus", "")) == "war" else 0)
 
 
@@ -756,7 +756,7 @@ static func _town_day(pol: Politics, t: Dictionary) -> Array:
 		t.ore = int(t.ore) - used
 		gold += used * 6
 	gold += 8 * _c(t, "guild_thief")
-	gold *= 1.0 + Orgs.office_bonus("treasurer") + Orgs.trade_bonus()
+	gold *= 1.0 + Orgs.office_bonus("treasurer") + Orgs.trade_bonus() + Paths.bonus("tax")
 	if focus == "trade":
 		gold *= 1.25
 	t.gold = mini(20000, int(t.gold) + int(gold))
@@ -903,7 +903,7 @@ static func band_power(b: Dictionary) -> float:
 	for k in b.troops:
 		if Army.TROOPS.has(k):
 			s += float(Army.TROOPS[k].power) * int(b.troops[k])
-	return s * (1.0 + minf(0.5, 0.05 * int(b.get("wins", 0)))) * (1.0 + Orgs.captain_bonus(b) + Orgs.office_bonus("marshal") * 0.5)
+	return s * (1.0 + minf(0.5, 0.05 * int(b.get("wins", 0)))) * (1.0 + Orgs.captain_bonus(b) + Orgs.office_bonus("marshal") * 0.5 + Paths.bonus("band_power") + Ventures.doctrine_power())
 
 
 static func band_text(b: Dictionary) -> String:
@@ -1075,6 +1075,9 @@ static func _band_battle(pol: Politics, b: Dictionary, a: Dictionary, day: int) 
 	var txt := ""
 	if win:
 		b.wins = int(b.wins) + 1
+		Paths.on_victory()
+		if str(Paths.st().doctrine) == "archers":
+			add_merit(1)
 		add_merit(4 + (4 if destroyed else 0))
 		txt = "⚑ Загін «%s» розбив «%s»: %s ворогів полягло%s. +заслуги!" % [b.name, a.name, Politics.fmt(killed), " — армію знищено" if destroyed else ""]
 		pol.log_event(day, "⚑ Загін героя «%s» розбив «%s»%s." % [b.name, a.name, ", армію знищено" if destroyed else ""], "battle", [int(a.realm)])

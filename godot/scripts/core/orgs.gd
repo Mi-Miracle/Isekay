@@ -362,7 +362,7 @@ static func domain_day(pol: Politics) -> Array:
 					for t in d.towns:
 						t.happy = mini(100, int(t.happy) + 2)
 			"thief":
-				inc = int(int(G.members) * 0.9)
+				inc = int(int(G.members) * 0.9 * (1.0 + Paths.bonus("thief")))
 				if randf() < 0.02 * (1.0 - office_bonus("spymaster") * 2.0):
 					var t2: Dictionary = d.towns[randi() % d.towns.size()]
 					t2.happy = maxi(0, int(t2.happy) - 8)
@@ -383,7 +383,7 @@ static func domain_day(pol: Politics) -> Array:
 			if int(b.get("wins", 0)) >= 2 and not b.has("captain"):
 				src.append(["band", 0.02])
 		for s in src:
-			if randf() < float(s[1]):
+			if randf() < float(s[1]) * (1.0 + Paths.bonus("hero_chance")):
 				var h := _new_hero(str(s[0]), hash("%d:%s:%d" % [day, s[0], d.heroes.size()]))
 				news.append("🌟 У лавах «%s» прославився(лась) новий герой — %s (%s, рів. %d)!" % [org_name(str(s[0])), h.name, Defs.HERO_CLASSES.get(h.cls, h.cls), int(h.lvl)])
 				break

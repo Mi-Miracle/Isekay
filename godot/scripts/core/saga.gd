@@ -224,6 +224,7 @@ static func goal_done(g: Dictionary, p: Dictionary) -> bool:
 ## Подія для сюжету й прохань. kind: town / kills / kill / guild / dungeon / legion / citadel.
 ## Повертає рядки для тостів.
 static func note(kind: String, data: Dictionary = {}) -> Array:
+	Paths.on_note(kind, data)
 	var s := st()
 	var out: Array = []
 	if kind == "town":

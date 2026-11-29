@@ -3094,6 +3094,7 @@ func open_domain(tab := "towns", sel := -1) -> void:
 			_domain_heroes(list)
 		"world":
 			_domain_world(list)
+	_small_btn(_row(v), "👑 Престол (P) — шляхи, дипломатія, інтриги, торгівля, війна", func(): open_throne())
 	var c := _button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.45)
 	c.grab_focus.call_deferred()
@@ -4958,3 +4959,15 @@ func open_requests(b: Dictionary) -> void:
 	var c := _small_btn(h, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.4)
 	c.grab_focus.call_deferred()
+
+
+# ---------------------------------------------------------------- v0.35: Престол і події
+
+## «Престол» (P): персонаж, шляхи, вершини, дипломатія, інтриги, торгівля, війна, нагороди, сюжети.
+func open_throne(tab := "char") -> void:
+	ThroneUI.open(self, tab)
+
+
+## Подія з вибором (сюжетна чи випадкова).
+func open_path_event(id: String) -> void:
+	ThroneUI.open_event(self, id)

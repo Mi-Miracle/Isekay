@@ -37,7 +37,7 @@ static func cap(p: Dictionary) -> int:
 		c += 10 + 2 * Domain.levy_cap(t)
 	c += Orgs.order_knights()
 	c += 40 * int(Domain.st().title)
-	return c
+	return int(c * (1.0 + Paths.bonus("army_cap")))
 
 
 static func power(p: Dictionary) -> float:
@@ -152,6 +152,7 @@ static func attack(p: Dictionary, pol: Politics, a: Dictionary, rng: RandomNumbe
 	var day := int(pol.P.day)
 	if win:
 		st().wins = int(st().wins) + 1
+		Paths.on_victory()
 		Domain.add_merit(3 + (5 if destroyed else 0))
 		gold = int(killed * (0.6 if pol.is_demon(int(a.realm)) else 0.4) * (1.0 + Origin.mul(p, "gold")))
 		fame = 5 + killed / 60
