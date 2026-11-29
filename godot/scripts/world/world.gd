@@ -57,6 +57,9 @@ var _ch_rich := false
 var _ch_night := false
 var _ch_storm := false
 var _ch_realm := false
+var lights: LightsLayer
+var _roam_t := 0.0
+var _saga_t := 0.0
 
 
 func _ready() -> void:
@@ -229,6 +232,20 @@ func _build_scene() -> void:
 
 	daynight = CanvasModulate.new()
 	add_child(daynight)
+
+	# v0.28: освітлення мапи й тіні хмар
+	var lcl := CanvasLayer.new()
+	lcl.layer = 0
+	lcl.follow_viewport_enabled = true
+	add_child(lcl)
+	lights = LightsLayer.new()
+	lights.world = self
+	lcl.add_child(lights)
+	var clouds := LightsLayer.CloudShadows.new()
+	clouds.lights = lights
+	add_child(clouds)
+	move_child(clouds, fog_sprite.get_index())
+	lights.clouds_node = clouds
 
 	_build_minimap()
 	_reveal(true)
@@ -459,6 +476,9 @@ func _process(delta: float) -> void:
 	_update_daynight()
 	_tick_days()
 	armies_layer.queue_redraw()
+	lights.queue_redraw()
+	lights.clouds_node.queue_redraw()
+	_roam_tick(delta)
 	hud.set_clock(Game.time_text(Game.state.minutes))
 	hud.set_player(Player.short(Player.ensure(Game.state)) + ((" · " + str(Travel.mount().icon)) if Travel.riding() else ""))
 	_update_near()
@@ -475,6 +495,82 @@ func _process(delta: float) -> void:
 	if _autosave_t > 180.0 and Game.settings.auto_save:
 		_autosave_t = 0.0
 		save()
+
+
+## Мандрівні зграї й мисливці Темряви: рух, доспавн, бій при зіткненні.
+func _roam_tick(delta: float) -> void:
+	if hud.is_modal() or town != null or dungeon != null:
+		return
+	Saga.pol_ref = pol
+	Saga.hero_ref = hero_cell()
+	_roam_t -= delta
+	if _roam_t <= 0.0:
+		_roam_t = 3.0
+		Roamers.refill(wd, hero_cell())
+	var hit := Roamers.step(wd, hero_cell(), delta)
+	if not hit.is_empty() and not Game.selftest and not Game.settings.get("cheat_peace", false):
+		_path.clear()
+		hero.moving = false
+		var hunter: bool = hit.get("hunter", false)
+		hud.banner("%s %s!" % [Roamers.icon(hit), hit.name], "Малдраґор: «Тікай, тікай, маленький герою!»" if hunter else "Зграя помітила тебе й кидається в атаку!")
+		start_ambush(Roamers.fight(hit), {"roam": int(hit.id)})
+		return
+	# сюжет: Люмі дзвонить з новим розділом; Малдраґор мститься за Осколки
+	_saga_t -= delta
+	if _saga_t <= 0.0 and not Game.selftest:
+		_saga_t = 1.0
+		saga_tick()
+
+
+## Сюжетні події поза боєм. Повертає, чи щось відкрилось.
+func saga_tick() -> bool:
+	var p := Player.ensure(Game.state)
+	if Saga.ready(p):
+		hud.open_saga_done(Saga.complete(p))
+		return true
+	var C := Saga.pending(p)
+	if not C.is_empty():
+		_path.clear()
+		hero.moving = false
+		hud.open_saga_call(C)
+		return true
+	var la := Saga.take_lord_attack()
+	if la == "shadow":
+		hud.banner("👿 Тінь Малдраґора!", "Повітря холоне. З твоєї власної тіні вилазить щось рогате й дуже незадоволене.")
+		start_ambush(Saga.shadow_fight(p), {"saga_shadow": true, "xp": [80, 140], "gold": [150, 300]})
+		return true
+	elif la == "legion":
+		var a := Saga.spawn_legion(pol, wd, hero_cell(), "Легіон Помсти")
+		if not a.is_empty():
+			hud.banner("😈 Легіон Помсти висадився!", "Малдраґор: «Два Осколки?! Досить! Спаліть усе довкола цього героя!» — легіон біля %s." % wd.baronies[int(a.node)].name)
+			armies_layer.queue_redraw()
+		return true
+	return false
+
+
+## Люмі оголосила розділ: позначити Осколки, викликати Легіон.
+func saga_accept() -> void:
+	Saga.accept(wd)
+	var C := Saga.chapter()
+	if C.get("id", "") == "seal":
+		var cells: Array = []
+		for sid in Saga.st().shards:
+			var D: Dictionary = wd.dungeons[int(sid)]
+			for dy in range(-2, 3):
+				for dx in range(-2, 3):
+					cells.append(clampi(int(D.y) + dy, 0, Defs.H - 1) * Defs.W + clampi(int(D.x) + dx, 0, Defs.W - 1))
+		reveal_cells(cells, 255)
+	elif C.get("id", "") == "legion" and int(Saga.st().legion) < 0:
+		Saga.spawn_legion(pol, wd, hero_cell(), "Чорний Легіон Малдраґора")
+	elif C.get("id", "") == "citadel":
+		for d in wd.dungeons:
+			if d.get("final", false):
+				var cc: Array = []
+				for dy in range(-3, 4):
+					for dx in range(-3, 4):
+						cc.append(clampi(int(d.y) + dy, 0, Defs.H - 1) * Defs.W + clampi(int(d.x) + dx, 0, Defs.W - 1))
+				reveal_cells(cc, 255)
+	armies_layer.queue_redraw()
 
 
 ## Балачки: супутники говорять у дорозі, Люмі коментує події. Не в автотесті й не під час вікон.
@@ -548,6 +644,10 @@ func _tick_days() -> void:
 			hud.toast(amsg, Color("#ffb3b3"), 6.0)
 		for cm in Caravans.daily(wd, int(Game.state.day_ticked)):
 			hud.toast(cm, Game.C_GOLD, 6.0)
+		if Saga.hunters_due(int(Game.state.day_ticked)) and not Game.selftest:
+			var hr := Roamers.send_hunters(wd, hero_cell(), int(Player.ensure(Game.state).lvl))
+			if not hr.is_empty():
+				hud.toast("😈 Малдраґор: «Мої мисливці вже йдуть по твій слід, герою!» — червона зграя на мапі.", Color("#ff9d9d"), 7.0)
 		var wmsg := Weather.roll(int(Game.state.day_ticked))
 		if wmsg != "" and int(Game.state.day_ticked) == today:
 			hud.toast(wmsg, Color("#cfe6ff"), 6.0)
@@ -618,6 +718,8 @@ func enter_town(b: Dictionary) -> void:
 	set_process(false)
 	hud.set_town_mode(true)
 	get_tree().root.add_child(town)
+	for sm in Saga.note("town", {"id": int(b.id)}):
+		hud.toast(sm, Game.C_GOLD, 6.0)
 	var done := Guild.event("visit", int(b.id))
 	for q in done:
 		hud.toast("📋 Завдання виконано: %s — %s." % [q.name, "повернись до двору: %s" % q.lord_name if q.has("lord") else "здай у гільдії"], Game.C_GOLD, 5.0)
@@ -663,8 +765,14 @@ func enter_dungeon(dinfo: Dictionary) -> void:
 	get_tree().root.add_child(dungeon)
 
 
+var combo_total := 0
+var perfect_total := 0
+
+
 func _on_dungeon_done(st: Dictionary, dinfo: Dictionary) -> void:
 	last_dungeon = st
+	combo_total += int(st.get("combo", 0))
+	perfect_total += int(st.get("perfect", 0))
 	dungeon.queue_free()
 	dungeon = null
 	visible = true
@@ -731,6 +839,27 @@ func _on_dungeon_done(st: Dictionary, dinfo: Dictionary) -> void:
 			hud.open_chapter_done.call_deferred(cid, ch, lines)
 		else:
 			hud.toast("%s %s: «Нічого. Спробуємо ще раз, коли будемо готові.»" % [Bonds.L(cid).icon, Bonds.L(cid).name], Color("#ffd6ec"), 5.0)
+	elif dinfo.has("ambush") and (_ambush_fx.has("roam") or _ambush_fx.has("saga_legion") or _ambush_fx.has("saga_shadow")):
+		var fxx := _ambush_fx
+		_ambush_fx = {}
+		if fxx.has("roam"):
+			if st.cleared:
+				Roamers.remove(int(fxx.roam))
+				hud.banner("Зграю розбито!", "Монстри розбіглися по кущах. Ті, що вціліли, розкажуть онукам.")
+			else:
+				Roamers.calm(int(fxx.roam))
+		elif fxx.has("saga_legion"):
+			if st.cleared:
+				Saga.legion_beaten(pol, int(fxx.saga_legion))
+				Audio.sfx("levelup")
+				hud.banner("⚔️ Генерала Легіону переможено!", "Без командира демони розбігаються хто куди. Один навіть лишив тобі записку з вибаченнями.")
+				armies_layer.queue_redraw()
+			else:
+				hud.banner("Генерал вистояв…", "Легіон ще тут. Прокачайся, візьми загін і спробуй знову.")
+		else:
+			if st.cleared:
+				var ln := Events.apply({"xp": [80, 140], "gold": [150, 300]})
+				hud.banner("👿 Тінь розвіяно!", "Малдраґор десь далеко чхнув від злості. " + " · ".join(PackedStringArray(ln)))
 	elif dinfo.has("ambush"):
 		if st.cleared:
 			var lines := Events.apply(_ambush_fx)
@@ -743,6 +872,16 @@ func _on_dungeon_done(st: Dictionary, dinfo: Dictionary) -> void:
 		_ambush_fx = {}
 	elif st.cleared:
 		hud.banner("Підземелля зачищено!", "%s: ворогів %d, золота %d, досвіду %d." % [dinfo.name, st.kills, st.gold, st.xp])
+		if dinfo.kind == "dungeon" and int(dinfo.id) >= 0:
+			var D0: Dictionary = wd.dungeons[int(dinfo.id)]
+			for sm in Saga.note("dungeon", {"id": int(dinfo.id)}):
+				hud.toast(sm, Game.C_GOLD, 6.0)
+			var sr := Saga.on_dungeon_cleared(int(dinfo.id), D0.get("final", false))
+			if sr.has("shard") and not Game.selftest:
+				Audio.sfx("levelup")
+				hud.open_saga_shard.call_deferred(int(sr.shard), str(sr.lord))
+			if sr.has("citadel"):
+				Saga.weaken_darkness(pol)
 		if dinfo.kind == "dungeon":
 			var art := Artifacts.in_dungeon(wd, int(dinfo.id))
 			if art != "" and Artifacts.give(p, art):
@@ -1287,6 +1426,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					Audio.sfx("horse")
 			KEY_J:
 				hud.open_chronicle()
+			KEY_Q:
+				hud.open_quests()
 			KEY_O:
 				hud.open_bestiary()
 			KEY_I:
@@ -1626,6 +1767,7 @@ func _selftest() -> void:
 	await tree.create_timer(0.6).timeout
 	Selftest.shot(self, "21f_bestiary")
 	hud.close_overlay()
+	await _selftest_v28(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2341,3 +2483,139 @@ class PathLayer extends Node2D:
 			draw_circle(pt, 2.2 / z * 1.6, Color(1, 0.9, 0.55, 0.85))
 		var last := (Vector2(p[p.size() - 1]) + Vector2(0.5, 0.5)) * cell
 		draw_arc(last, cell * (0.6 + 0.15 * sin(t * 5.0)), 0, TAU, 32, Color(1, 0.85, 0.4), 2.5 / z * 1.5, true)
+
+
+## v0.28: стихії, порівняння речей, вкладки, сюжет, прохання, зграї, освітлення, легіон.
+func _selftest_v28(tree: SceneTree, pl: Dictionary) -> void:
+	var el_ok: bool = Elements.mul("fire", "spider")[0] > 1.5 and Elements.mul("fire", "salamander")[0] < 1.0 and Elements.of_skill({"id": "t_archmage_inferno", "name": "Пекло"}) == "fire" and Elements.of_skill({"id": "paladin_holy_strike", "name": "Святий удар"}) == "holy"
+	var it_a := {"name": "А", "slot": "weapon", "rarity": 1, "lvl": 5, "atk": 20.0, "def": 0.0, "hp": 0.0, "mp": 0.0, "crit": 0.0, "speed": 0.0}
+	var it_b := {"name": "Б", "slot": "weapon", "rarity": 1, "lvl": 5, "atk": 8.0, "def": 3.0, "hp": 0.0, "mp": 0.0, "crit": 0.0, "speed": 0.0}
+	var cmp := Items.compare(it_a, it_b)
+	var tip := Items.tooltip(it_a, it_b)
+	hud.open_inventory()
+	await tree.create_timer(0.3).timeout
+	var tab0: String = hud._hero_tab
+	hud._cycle_tab(1)
+	await tree.create_timer(0.4).timeout
+	var tab1: String = hud._hero_tab
+	Selftest.shot(self, "28a_hero_tabs")
+	hud._cycle_tab(1)
+	await tree.create_timer(0.4).timeout
+	var tab2: String = hud._hero_tab
+	Selftest.shot(self, "28b_quests_empty")
+	hud.close_overlay()
+	Selftest.step("v28_ui", el_ok and cmp == "атака +12 · захист −3" and tip.contains("Проти") and tab0 == "inv" and tab1 == "skills" and tab2 == "quests",
+		"стихії %s · «%s» · вкладки %s → %s → %s" % [el_ok, cmp, tab0, tab1, tab2])
+	# сюжет
+	Game.state.erase("saga")
+	var lv0 := int(pl.lvl)
+	pl.lvl = maxi(lv0, 20)
+	var C0 := Saga.pending(pl)
+	hud.open_saga_call(C0)
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "28c_saga_call")
+	hud.close_overlay()
+	saga_accept()
+	var bt: Array = wd.baronies.filter(func(b): return not Defs.SETTLEMENT[b.type].services.is_empty())
+	Saga.note("town", {"id": int(bt[0].id)})
+	Saga.note("town", {"id": int(bt[0].id)})
+	var one_town := Saga.value(C0.goals[0], pl)
+	Saga.note("town", {"id": int(bt[1].id)})
+	for k in 8:
+		Saga.note("kill", {"kind": "goblin"})
+	var r1 := Saga.ready(pl)
+	var done1 := Saga.complete(pl)
+	# швидко до Печаті
+	Saga.st().ch = 3
+	var C3 := Saga.pending(pl)
+	saga_accept()
+	var shards: Array = Saga.st().shards
+	var sr := Saga.on_dungeon_cleared(int(shards[0]), false) if shards.size() == 3 else {}
+	var attack := Saga.take_lord_attack()
+	var goals := Nav.goals(wd)
+	var has_main: bool = goals.any(func(g): return g.get("main", false))
+	# прохання містян
+	var town_b: Dictionary = bt[0]
+	var board := Saga.board(wd, town_b, pl)
+	var hunt: Array = board.filter(func(q): return q.kind == "hunt")
+	var side_ok := true
+	if not hunt.is_empty():
+		Saga.take_side(hunt[0])
+		for k in int(hunt[0].need):
+			Saga.note("kill", {"kind": str(hunt[0].target)})
+		side_ok = int(Saga.st().side_done) == 1
+	else:
+		side_ok = not board.is_empty()
+	if not board.is_empty() and board.filter(func(q): return q.kind != "hunt").size() > 0:
+		Saga.take_side(board.filter(func(q): return q.kind != "hunt")[0])
+	hud.open_quests()
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "28d_quests")
+	hud.close_overlay()
+	hud.open_requests(town_b)
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "28e_requests")
+	hud.close_overlay()
+	hud.open_saga_shard(1, str(sr.get("lord", "…")))
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "28f_shard")
+	hud.close_overlay()
+	Selftest.step("v28_saga", not C0.is_empty() and one_town == 1 and r1 and str(done1.get("reward", "")) != "" and str(C3.get("id", "")) == "seal" and shards.size() == 3 and int(sr.get("shard", 0)) == 1 and attack == "shadow" and has_main and side_ok,
+		"розділ «%s» → «%s» · осколки %s · напад: %s · ціль на трекері: %s · прохання: %s (%d на дошці)" % [C0.get("title", ""), C3.get("title", ""), shards, attack, has_main, side_ok, board.size()])
+	# легіон Малдраґора й зграї на мапі
+	var lg := Saga.spawn_legion(pol, wd, hero_cell(), "Чорний Легіон Малдраґора")
+	Roamers.st().list = []
+	Roamers.refill(wd, hero_cell())
+	var rn := Roamers.list().size()
+	var near_r: Dictionary = Roamers.list()[0] if rn > 0 else {}
+	var hr := Roamers.send_hunters(wd, hero_cell(), int(pl.lvl))
+	if not near_r.is_empty():
+		near_r.x = hero_cell().x + 2.0
+		near_r.y = hero_cell().y + 0.5
+	hr.x = hero_cell().x - 2.0
+	hr.y = hero_cell().y
+	var z0 := _zoom_target
+	_zoom_target = 3.0
+	cam.zoom = Vector2.ONE * 3.0
+	var hcc := Vector2i(hero_cell())
+	reveal_cells([hcc.y * Defs.W + hcc.x + 2, hcc.y * Defs.W + hcc.x - 2], 255)
+	await tree.create_timer(0.8).timeout
+	Selftest.shot(self, "28g_roamers")
+	var m0 := float(Game.state.minutes)
+	Game.state.minutes = floorf(m0 / 1440.0) * 1440.0 + 23 * 60.0
+	_zoom_target = 1.2
+	cam.zoom = Vector2.ONE * 1.2
+	await tree.create_timer(0.8).timeout
+	Selftest.shot(self, "28h_night_lights")
+	Game.state.minutes = floorf(m0 / 1440.0) * 1440.0 + 13 * 60.0
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "28i_cloud_shadows")
+	Game.state.minutes = m0
+	_zoom_target = z0
+	if not lg.is_empty():
+		hud.open_army_battle(lg)
+		await tree.create_timer(0.4).timeout
+		Selftest.shot(self, "28j_legion")
+		hud.close_overlay()
+	# справжній бій з генералом легіону (бот)
+	var leg_ok := false
+	if not lg.is_empty():
+		pl.hp = Player.max_hp(pl)
+		start_ambush(Saga.legion_fight(pl, lg), {"saga_legion": int(lg.id)})
+		await tree.create_timer(0.8).timeout
+		if dungeon != null:
+			Selftest.shot(dungeon, "28k_legion_general")
+		var t_end := Time.get_ticks_msec() + 45000
+		while dungeon != null and Time.get_ticks_msec() < t_end:
+			await tree.process_frame
+		if dungeon != null:
+			dungeon.leave(false)
+			while dungeon != null:
+				await tree.process_frame
+		leg_ok = true
+	Selftest.step("v28_map", rn > 0 and not hr.is_empty() and not lg.is_empty() and lg.get("saga", false) and leg_ok and lights != null,
+		"зграй %d · мисливці: %s · легіон: %s · бій з генералом: %s (перемога %s) · комбо-ударів %d · ідеальних перекатів %d" % [rn, hr.get("name", "-"), lg.get("name", "-"), leg_ok, str(last_dungeon.get("cleared", false)), combo_total, perfect_total])
+	Selftest.step("v28_combat", combo_total > 0, "третіх ударів комбо: %d, ідеальних перекатів: %d, ударів по слабкості (останній бій): %d" % [combo_total, perfect_total, int(last_dungeon.get("weak", 0))])
+	Game.state.erase("saga")
+	Roamers.st().list = []
+	pl.lvl = lv0

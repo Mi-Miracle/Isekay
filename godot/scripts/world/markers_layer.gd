@@ -49,7 +49,7 @@ func _draw() -> void:
 		var p := Vector2(d.x + 0.5, d.y + 0.5) * cell
 		if not vr.has_point(p):
 			continue
-		if not show_small and not d.final:
+		if not show_small and not d.final and not Saga.is_shard(int(d.id)):
 			draw_circle(p, cell * 0.35 * k, Color(0.55, 0.2, 0.6, 0.9))
 			continue
 		_draw_dungeon(p, d, k)
@@ -179,6 +179,16 @@ func _draw_dungeon(p: Vector2, d: Dictionary, k: float) -> void:
 		glow = Color(1, 0.1, 0.1)
 	var t := Time.get_ticks_msec() / 1000.0
 	draw_circle(p + Vector2(0, u * 0.1), u * (0.12 + 0.03 * sin(t * 4.0 + d.id)), glow)
+	# Осколок Печаті (сюжет)
+	if Saga.is_shard(int(d.id)) and not Saga.st().got.any(func(x): return int(x) == int(d.id)):
+		var gc := Color("#ffd36e")
+		draw_arc(p, u * (1.15 + 0.1 * sin(t * 3.0)), 0, TAU, 32, Color(gc, 0.85), maxf(2.0, u * 0.08), true)
+		var tp := p + Vector2(0, -u * 1.35)
+		draw_line(tp + Vector2(0, u * 0.45), tp + Vector2(0, -u * 0.35), gc, u * 0.1, true)
+		for sx in [-1.0, 0.0, 1.0]:
+			draw_line(tp + Vector2(sx * u * 0.28, -u * 0.05), tp + Vector2(sx * u * 0.28, -u * 0.4), gc, u * 0.09, true)
+		draw_line(tp + Vector2(-u * 0.28, -u * 0.05), tp + Vector2(u * 0.28, -u * 0.05), gc, u * 0.09, true)
+		labels.append([p + Vector2(0, -u * 2.0), "🔱 Осколок Печаті", 13, gc, false])
 
 
 ## Шар написів у координатах екрана (поверх мапи, під інтерфейсом).

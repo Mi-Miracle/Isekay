@@ -39,7 +39,7 @@ static func toggle_pin(c: Vector2i) -> String:
 
 ## Усі цілі з активних завдань гільдії й лордів: [{name, cell, done}].
 static func goals(wd: WorldData) -> Array:
-	var out: Array = []
+	var out: Array = Saga.nav_goals(wd, Saga.pol_ref, Saga.hero_ref, Player.ensure(Game.state))
 	for q in Guild.state().active:
 		var done: bool = int(q.have) >= int(q.need)
 		var c := Vector2i(-1, -1)

@@ -39,6 +39,15 @@ var _undying_used := false
 var _feather_used := false
 var dash_t := 0.0
 var dash_dir := Vector2.ZERO
+# v0.28: перекат з вікном невразливості, комбо з трьох ударів, стихії
+var roll_t := 0.0             # вікно невразливості переката
+var perfect_t := 0.0          # після ідеального переката наступний удар — гарантований крит
+var perfect_n := 0
+var combo_n := 0
+var combo_t := 0.0
+var combo_hits := 0           # скільки разів спрацював третій удар (для автотесту)
+var cur_elem := ""            # стихія удару, що зараз наноситься
+var weak_hits := 0
 var skill_cd := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 var rage_t := 0.0
 var shield_t := 0.0
@@ -221,6 +230,9 @@ func _process(delta: float) -> void:
 	delta = minf(delta, 0.05)
 	atk_cd = maxf(0, atk_cd - delta)
 	dash_cd = maxf(0, dash_cd - delta)
+	roll_t = maxf(0, roll_t - delta)
+	perfect_t = maxf(0, perfect_t - delta)
+	combo_t = maxf(0, combo_t - delta)
 	for i in skill_cd.size():
 		skill_cd[i] = maxf(0, float(skill_cd[i]) - delta)
 	rage_t = maxf(0, rage_t - delta)
@@ -285,7 +297,7 @@ func hero_atk() -> float:
 
 
 func _hit(e: Dictionary, power: float, knock: Vector2) -> void:
-	var crit := randf() < Player.crit(p)
+	var crit := randf() < Player.crit(p) or perfect_t > 0.0
 	_damage_enemy(e, hero_atk() * power * randf_range(0.9, 1.1) * (1.8 if crit else 1.0), knock, crit)
 
 
@@ -320,7 +332,7 @@ func _area_hit(center: Vector2, radius: float, power: float, knock: float = 120.
 
 
 func _shoot(dir: Vector2, spd: float, power: float, r: float, col: Color, pierce: int = 0, explode: float = 0.0) -> void:
-	shots.append({"pos": hero.position + dir * 16 + Vector2(0, -14), "vel": dir * spd, "dmg": power, "from_hero": true, "r": r, "t": 1.5, "col": col, "pierce": pierce, "explode": explode})
+	shots.append({"pos": hero.position + dir * 16 + Vector2(0, -14), "vel": dir * spd, "dmg": power, "from_hero": true, "r": r, "t": 1.5, "col": col, "pierce": pierce, "explode": explode, "elem": cur_elem})
 
 
 func attack() -> void:
@@ -328,18 +340,42 @@ func attack() -> void:
 		return
 	var B: Dictionary = C.basic
 	atk_cd = float(B.cd) / (1.25 if rage_t > 0 else 1.0)
-	Audio.sfx("swing", -2.0, 0.12)
+	# комбо: якщо б'єш без паузи, удари йдуть 1-2-3; третій сильніший і відкидає
+	combo_n = combo_n + 1 if combo_t > 0.0 else 1
+	if combo_n > 3:
+		combo_n = 1
+	combo_t = float(B.cd) + 0.55
+	var fin := combo_n == 3
+	Audio.sfx("crit" if fin else "swing", -2.0, 0.12)
 	var hit := false
+	cur_elem = str(B.get("elem", ""))
 	if B.type == "projectile":
-		_shoot(facing, float(B.speed), float(B.power), float(B.r), Color(B.col), int(B.pierce))
+		if fin:
+			_shoot(facing, float(B.speed) * 1.2, float(B.power) * 2.0, float(B.r) * 1.7, Color("#ffe27a"), int(B.pierce) + 2)
+			combo_hits += 1
+		else:
+			_shoot(facing, float(B.speed), float(B.power), float(B.r), Color(B.col), int(B.pierce))
+	elif fin:
+		hit = _arc_hit(float(B.reach) * 1.25, minf(PI, float(B.arc) * 1.35), float(B.power) * 2.0, 430.0)
+		fx.append({"type": "ring", "pos": hero.position + facing * 24, "t": 0.3, "r": float(B.reach) * 1.1, "col": Color("#ffe27a")})
+		combo_hits += 1
+		if hit:
+			for e in enemies:
+				if float(e.hp) > 0 and (e.pos - hero.position).length() < float(B.reach) * 1.25 + 14 * float(e.size) and not e.boss:
+					e.state = "recover"   # третій удар збиває замах ворога
+					e.t = 0.7
 	else:
-		hit = _arc_hit(float(B.reach), float(B.arc), float(B.power))
+		hit = _arc_hit(float(B.reach), float(B.arc), float(B.power) * (1.15 if combo_n == 2 else 1.0))
+	cur_elem = ""
+	if perfect_t > 0.0 and hit:
+		perfect_t = 0.0
 	for c in _near_veins(1.4):
 		_mine_vein(c)
 		hit = true
 		break
 	if hit:
-		cam.offset = Vector2(randf_range(-2, 2), randf_range(-2, 2))
+		var sh := 5.0 if fin else 2.0
+		cam.offset = Vector2(randf_range(-sh, sh), randf_range(-sh, sh))
 		get_tree().create_timer(0.06).timeout.connect(func(): if is_instance_valid(cam): cam.offset = Vector2.ZERO)
 
 
@@ -350,8 +386,11 @@ func dash(dir: Vector2) -> void:
 	dash_t = 0.17
 	Audio.sfx("dash", -3.0)
 	dash_dir = dir.normalized()
-	invuln = 0.3
+	invuln = maxf(invuln, 0.3)
+	roll_t = 0.32
 	fx.append({"type": "dust", "pos": hero.position, "t": 0.35})
+	for k in 3:
+		fx.append({"type": "ghost", "pos": hero.position + dash_dir * 30.0 * k, "t": 0.25 + 0.06 * k})
 	# секретне благословення «Вантажівка-кун на виклик»: ривок таранить ворогів
 	var ram := Origin.mul(p, "dash_dmg")
 	if ram > 0:
@@ -390,6 +429,7 @@ func cast_skill(i: int) -> void:
 	p.mp = float(p.mp) - float(S.mp)
 	skill_cd[i] = float(S.cd) * (1.0 - Origin.mul(p, "cdr"))
 	Audio.sfx("magic")
+	cur_elem = Elements.of_skill(S)
 	var col := Color(S.get("col", "#ffffff"))
 	var mouse := get_global_mouse_position() if not bot else hero.position + facing * 140.0
 	match S.type:
@@ -408,11 +448,11 @@ func cast_skill(i: int) -> void:
 				_shoot(facing.rotated(a), float(S.speed), float(S.power), 5.0, col)
 		"aoe_at":
 			var ticks: int = S.get("ticks", 1)
-			zones.append({"pos": mouse, "r": float(S.radius), "power": float(S.power), "t": 0.35 + ticks * 0.3, "every": 0.3, "next": 0.35, "col": col, "kind": "rain", "left": ticks})
+			zones.append({"pos": mouse, "r": float(S.radius), "power": float(S.power), "t": 0.35 + ticks * 0.3, "every": 0.3, "next": 0.35, "col": col, "kind": "rain", "left": ticks, "elem": cur_elem})
 		"meteor":
-			zones.append({"pos": mouse, "r": float(S.radius), "power": float(S.power), "t": float(S.delay) + 0.05, "every": 99.0, "next": float(S.delay), "col": col, "kind": "meteor", "left": 1})
+			zones.append({"pos": mouse, "r": float(S.radius), "power": float(S.power), "t": float(S.delay) + 0.05, "every": 99.0, "next": float(S.delay), "col": col, "kind": "meteor", "left": 1, "elem": cur_elem})
 		"cloud":
-			zones.append({"pos": mouse, "r": float(S.radius), "power": float(S.power), "t": float(S.time), "every": 0.5, "next": 0.2, "col": col, "kind": "cloud", "left": 999})
+			zones.append({"pos": mouse, "r": float(S.radius), "power": float(S.power), "t": float(S.time), "every": 0.5, "next": 0.2, "col": col, "kind": "cloud", "left": 999, "elem": cur_elem})
 		"heal":
 			p.hp = minf(Player.max_hp(p), float(p.hp) + Player.max_hp(p) * float(S.amount))
 			fx.append({"type": "ring", "pos": hero.position, "t": 0.5, "r": 60.0, "col": col})
@@ -445,7 +485,8 @@ func cast_skill(i: int) -> void:
 			hero.position = to
 			invuln = maxf(invuln, 0.3)
 			fx.append({"type": "trail", "pos": from, "to": to, "t": 0.3, "col": col})
-	fx.append({"type": "text", "pos": hero.position + Vector2(-10, -64), "t": 0.8, "text": S.name, "col": col})
+	fx.append({"type": "text", "pos": hero.position + Vector2(-10, -64), "t": 0.8, "text": (Elements.icon(cur_elem) + " " if cur_elem != "" else "") + str(S.name), "col": col})
+	cur_elem = ""
 
 
 func _update_zones(delta: float) -> void:
@@ -456,7 +497,9 @@ func _update_zones(delta: float) -> void:
 		if float(z.next) <= 0 and int(z.left) > 0:
 			z.next = float(z.every)
 			z.left = int(z.left) - 1
+			cur_elem = str(z.get("elem", ""))
 			_area_hit(z.pos, float(z.r), float(z.power), 60.0 if z.kind != "meteor" else 260.0)
+			cur_elem = ""
 			if z.kind == "meteor":
 				fx.append({"type": "ring", "pos": z.pos, "t": 0.5, "r": float(z.r), "col": z.col})
 				cam.offset = Vector2(randf_range(-6, 6), randf_range(-6, 6))
@@ -616,6 +659,7 @@ func _update_allies(delta: float) -> void:
 			var S: Dictionary = a.sig
 			# серійні прийоми (hits) — сумарна сила; лікувальні (heal) — частка здоров'я героя
 			var pw := float(S.get("power", 1.0)) * float(S.get("hits", 1)) * float(a.sig_mult)
+			cur_elem = str(S.get("elem", a.get("elem", "")))
 			if S.has("heal") and S.target != "party":
 				p.hp = minf(Player.max_hp(p), float(p.hp) + Player.max_hp(p) * 0.08 * float(S.heal))
 			match str(S.target):
@@ -630,6 +674,7 @@ func _update_allies(delta: float) -> void:
 				_:
 					_damage_enemy(tgt, float(a.atk) * pw * 1.6, (tgt.pos - a.pos).normalized() * 220.0, true)
 					fx.append({"type": "ring", "pos": tgt.pos, "t": 0.35, "r": TILE * 1.2, "col": Color("#ffe27a")})
+			cur_elem = ""
 			a.flash = 0.6
 			ally_hits += 1
 			_say("%s %s: «%s»!" % [a.icon, a.name, S.name], 1.4)
@@ -654,6 +699,16 @@ func _update_allies(delta: float) -> void:
 
 func _damage_enemy(e: Dictionary, dmg: float, knock: Vector2, crit: bool = false) -> void:
 	dmg *= Bestiary.dmg_mul(p, str(e.kind))
+	var em: Array = Elements.mul(cur_elem, str(e.kind))
+	dmg *= float(em[0])
+	if em[1] == "weak":
+		weak_hits += 1
+		if float(e.get("weak_tip", 0.0)) <= 0.0:
+			e.weak_tip = 1.2
+			_float_text(e.pos + Vector2(0, -52 * float(e.size)), "%s СЛАБКІСТЬ!" % Elements.icon(cur_elem), Color("#7dffef"))
+	elif em[1] == "resist" and float(e.get("weak_tip", 0.0)) <= 0.0:
+		e.weak_tip = 1.2
+		_float_text(e.pos + Vector2(0, -52 * float(e.size)), "%s опір…" % Elements.icon(cur_elem), Color("#a0a0b8"))
 	e.hp = float(e.hp) - dmg
 	e.flash = 0.12
 	e.aggro = true
@@ -668,6 +723,8 @@ func _damage_enemy(e: Dictionary, dmg: float, knock: Vector2, crit: bool = false
 
 func _kill(e: Dictionary) -> void:
 	stats.kills += 1
+	for sm in Saga.note("kill", {"kind": str(e.kind)}):
+		_say(sm, 3.0)
 	if e.get("guard", false) and L.get("sealed", false):
 		L.sealed = false
 		var bonus := 6 * int(e.lvl)
@@ -707,7 +764,12 @@ func _kill(e: Dictionary) -> void:
 
 
 func _hurt_hero(dmg: float) -> void:
-	if invuln > 0 or done or p.get("cheat_god", false):
+	if done:
+		return
+	if roll_t > 0.0:
+		_perfect_roll()
+		return
+	if invuln > 0 or p.get("cheat_god", false):
 		return
 	if randf() < Origin.mul(p, "dodge"):
 		invuln = 0.3
@@ -741,12 +803,29 @@ func _hurt_hero(dmg: float) -> void:
 		leave(true)
 
 
+## Ухилився перекатом просто крізь атаку: світ сповільнюється, наступний удар — крит.
+func _perfect_roll() -> void:
+	roll_t = 0.0
+	invuln = maxf(invuln, 0.45)
+	if perfect_t > 0.0:
+		return
+	perfect_t = 1.6
+	perfect_n += 1
+	fx.append({"type": "ring", "pos": hero.position, "t": 0.4, "r": 70.0, "col": Color("#9fe8ff")})
+	_float_text(hero.position + Vector2(0, -58), "✨ Ідеальний перекат!", Color("#9fe8ff"))
+	Audio.sfx("dash", 0.0, 0.05)
+	if not bot:
+		Engine.time_scale = 0.4
+		get_tree().create_timer(0.35, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
+
+
 func _update_enemies(delta: float) -> void:
 	var hp_pos := hero.position
 	for e in enemies:
 		if float(e.hp) <= 0:
 			continue
 		e.flash = maxf(0, float(e.flash) - delta)
+		e.weak_tip = maxf(0.0, float(e.get("weak_tip", 0.0)) - delta)
 		e.t = float(e.t) - delta
 		var to: Vector2 = hp_pos - e.pos
 		var dist := to.length()
@@ -880,6 +959,7 @@ func _update_shots(delta: float) -> void:
 			fx.append({"type": "spark", "pos": s.pos, "t": 0.2, "col": s.col})
 			continue
 		var alive := true
+		cur_elem = str(s.get("elem", ""))
 		if s.from_hero:
 			for e in enemies:
 				if float(e.hp) > 0 and (e.pos - s.pos).length() < 16 * float(e.size) + s.r and not s.get("hit", {}).has(enemies.find(e)):
@@ -899,6 +979,7 @@ func _update_shots(delta: float) -> void:
 		elif (hero.position - s.pos).length() < HERO_R + s.r:
 			_hurt_hero(s.dmg)
 			alive = false
+		cur_elem = ""
 		if alive:
 			keep.append(s)
 	shots = keep
@@ -1082,7 +1163,11 @@ func leave(died: bool) -> void:
 	if done:
 		return
 	done = true
+	Engine.time_scale = 1.0
 	stats.died = died
+	stats.combo = combo_hits
+	stats.perfect = perfect_n
+	stats.weak = weak_hits
 	var tw := create_tween()
 	tw.tween_interval(1.2 if died else 0.1)
 	tw.tween_callback(func(): finished.emit(stats))
@@ -1164,6 +1249,11 @@ func _bot(delta: float) -> void:
 			cast_slot(randi() % Classes.SLOTS)
 	if float(p.hp) < Player.max_hp(p) * 0.35:
 		drink_potion()
+	# бот теж уміє перекочуватися крізь підсвічені атаки
+	for e in enemies:
+		if float(e.hp) > 0 and e.state == "windup" and float(e.t) < 0.22 and (e.pos - hero.position).length() < 90.0 * float(e.size) and dash_cd <= 0:
+			dash((e.pos - hero.position).normalized().orthogonal())
+			break
 	_move_hero(dir, delta)
 
 
@@ -1491,6 +1581,10 @@ class EntLayer extends Node2D:
 			# попередження про атаку
 			if e.state == "windup":
 				var k: float = 1.0 - clampf(float(e.t) / 0.9, 0.0, 1.0)
+				# «!» над головою — час перекату
+				var mk: Vector2 = e.pos + Vector2(0, -hgt - 16)
+				draw_circle(mk, 11, Color(1, 0.85, 0.2, 0.9))
+				draw_string(font, mk + Vector2(-4, 6), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.35, 0.05, 0.05))
 				match e.ai:
 					"slam":
 						draw_circle(e.pos, 75 * float(e.size), Color(1, 0.2, 0.2, 0.12 + 0.2 * k))
@@ -1558,6 +1652,10 @@ class EntLayer extends Node2D:
 				"claw":
 					for i in 3:
 						draw_line(f.pos + Vector2(-12 + i * 9, -12), f.pos + Vector2(-4 + i * 9, 12), Color(1, 0.4, 0.4, 0.9), 3.0)
+				"ghost":
+					var a: float = clampf(float(f.t) / 0.35, 0.0, 1.0)
+					draw_circle(f.pos + Vector2(0, -16), 12, Color(0.6, 0.9, 1.0, 0.35 * a))
+					draw_circle(f.pos + Vector2(0, -32), 8, Color(0.6, 0.9, 1.0, 0.3 * a))
 				"dust":
 					draw_circle(f.pos, 18 * (1 - float(f.t) / 0.35) + 4, Color(0.9, 0.85, 0.75, float(f.t)))
 				"ring":

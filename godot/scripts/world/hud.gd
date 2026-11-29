@@ -419,6 +419,81 @@ func _process(_d: float) -> void:
 		_quests.position.y = 140 if _loc_info.text.count("\n") == 0 else 160
 
 
+# ---------------------------------------------------------------- вікно героя з вкладками (v0.28)
+## Спорядження, навички, квести, бестіарій, серця, клан — одне вікно; Q/E або Tab гортають вкладки.
+const HERO_TABS := [["inv", "🎒 Спорядження", "I"], ["skills", "📖 Навички", "B"], ["quests", "📜 Квести", "Q"], ["bestiary", "🐉 Бестіарій", "O"], ["hearts", "💞 Серця", "U"], ["clan", "🏰 Клан", "C"]]
+var _hero_tab := ""
+var _pending_tab := ""
+
+
+## Смуга вкладок угорі вікна. Викликати одразу після _vbox_panel.
+func _tab_strip(v: VBoxContainer, id: String) -> void:
+	_pending_tab = id
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 6)
+	v.add_child(row)
+	v.move_child(row, 0)
+	row.add_child(Game.make_label("Q ◀", 15, Color(1, 1, 1, 0.5), 2))
+	for t in HERO_TABS:
+		var b := Button.new()
+		b.text = "%s (%s)" % [t[1], t[2]]
+		b.toggle_mode = true
+		b.button_pressed = t[0] == id
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 15)
+		if t[0] == id:
+			b.add_theme_color_override("font_color", Game.C_GOLD)
+			b.add_theme_color_override("font_pressed_color", Game.C_GOLD)
+		var tid: String = t[0]
+		b.pressed.connect(func(): open_hero_tab(tid))
+		row.add_child(b)
+	row.add_child(Game.make_label("▶ E", 15, Color(1, 1, 1, 0.5), 2))
+
+
+func open_hero_tab(id: String) -> void:
+	match id:
+		"inv":
+			open_inventory()
+		"skills":
+			open_skills()
+		"quests":
+			open_quests()
+		"bestiary":
+			open_bestiary()
+		"hearts":
+			open_hearts()
+		"clan":
+			open_clan()
+
+
+func _cycle_tab(step: int) -> void:
+	var ids: Array = HERO_TABS.map(func(t): return t[0])
+	var i := ids.find(_hero_tab)
+	if i < 0:
+		return
+	open_hero_tab(ids[(i + step + ids.size()) % ids.size()])
+	Audio.sfx("click", -8.0)
+
+
+func _input(event: InputEvent) -> void:
+	if _hero_tab == "" or not is_modal() or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	var step := 0
+	match event.keycode:
+		KEY_Q:
+			step = -1
+		KEY_E:
+			step = 1
+		KEY_TAB:
+			step = -1 if event.shift_pressed else 1
+	if step != 0:
+		get_viewport().set_input_as_handled()
+		_cycle_tab.call_deferred(step)
+
+
 func is_modal() -> bool:
 	return is_instance_valid(_overlay)
 
@@ -438,6 +513,8 @@ func _show_overlay(content: Control, dim: float = 0.55, center: bool = true) -> 
 		content.queue_free()
 		return
 	close_overlay()
+	_hero_tab = _pending_tab
+	_pending_tab = ""
 	_overlay = ColorRect.new()
 	(_overlay as ColorRect).color = Color(0.04, 0.02, 0.08, dim)
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -473,6 +550,7 @@ func close_overlay() -> void:
 	if is_instance_valid(_overlay):
 		_overlay.queue_free()
 	_overlay = null
+	_hero_tab = ""
 	if _music_back != "":
 		_restore_music.call_deferred()
 	get_tree().paused = false
@@ -536,8 +614,9 @@ func open_pause() -> void:
 ## Бестіарій: сторінки монстрів, лічильники, знання й трофеї.
 func open_bestiary() -> void:
 	var p := Player.ensure(Game.state)
-	var pv := _vbox_panel("📖 Бестіарій Дивосвіту", 1100)
+	var pv := _vbox_panel("📖 Бестіарій Дивосвіту", 1400)
 	var v: VBoxContainer = pv[1]
+	_tab_strip(v, "bestiary")
 	var open_n := Bestiary.book(p).size()
 	_info(v, "Сторінок: %d/%d · трофеїв: %d (+%d%% атаки) · %d вбивств — знання (+3%% шкоди), %d — трофей" % [open_n, Bestiary.PAGES.size(), Bestiary.trophies(p), Bestiary.trophies(p), Bestiary.KNOW, Bestiary.TROPHY], 17, Game.C_GOLD)
 	var lst := _scroll_list(v, 560)
@@ -549,7 +628,8 @@ func open_bestiary() -> void:
 			continue
 		var tag := "🏆 %s" % Pg.trophy if n >= Bestiary.TROPHY else ("🧠 знання" if n >= Bestiary.KNOW else "до знань: %d" % (Bestiary.KNOW - n))
 		_info(lst, "%s %s — вбито %d · %s" % [Pg.icon, nm, n, tag], 18, Game.C_GOLD if n >= Bestiary.TROPHY else Color.WHITE)
-		_info(lst, "%s\n🌸 Люмі: «%s»" % [Pg.desc, Pg.lumi], 15, Color("#ffd6ec"))
+		var el := Elements.describe(k) if n >= 3 else "Слабкості відкриються після 3 перемог."
+		_info(lst, "%s\n%s\n🌸 Люмі: «%s»" % [Pg.desc, el, Pg.lumi], 15, Color("#ffd6ec"))
 	if open_n < Bestiary.PAGES.size():
 		_info(lst, "❔ Ще %d сторінок порожні. Люмі: «Там буде щось страшне. Або миле. Або обидва.»" % (Bestiary.PAGES.size() - open_n), 16, Color(1, 1, 1, 0.45))
 	var c := _button(v, "Закрити", close_overlay)
@@ -1111,6 +1191,8 @@ func open_inventory(town: Dictionary = {}) -> void:
 	Progress.ensure(p)
 	var pv := _vbox_panel("Герой і спорядження", 1400)
 	var v: VBoxContainer = pv[1]
+	if town.is_empty():
+		_tab_strip(v, "inv")
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 18)
 	v.add_child(hb)
@@ -1309,7 +1391,7 @@ func _bag_col(p: Dictionary, town: Dictionary) -> VBoxContainer:
 		var rc: Color = Items.RARITY[int(it.rarity)].col
 		b.add_theme_color_override("font_color", rc)
 		b.add_theme_color_override("font_pressed_color", rc)
-		b.tooltip_text = "%s\n%s" % [it.name, Items.describe(it)]
+		b.tooltip_text = Items.tooltip(it, p.gear.get(it.slot))
 		b.pressed.connect(func():
 			_inv_sel = i
 			open_inventory(town))
@@ -1324,6 +1406,9 @@ func _bag_col(p: Dictionary, town: Dictionary) -> VBoxContainer:
 		var cur = p.gear.get(it.slot)
 		var diff := Items.power(it) - Items.power(cur)
 		col.add_child(Game.make_label("Зараз: %s · %s" % [str(cur.name) if cur is Dictionary else "нічого", ("краще ▲" if diff > 0 else ("гірше ▼" if diff < 0 else "так само ="))], 15, Color("#7dff9a") if diff > 0 else Color(1, 1, 1, 0.65), 2))
+		var cmp := Items.compare(it, cur)
+		if cmp != "":
+			col.add_child(Game.make_label(cmp, 15, Color("#ffe6b3"), 2))
 		var ar := HBoxContainer.new()
 		ar.add_theme_constant_override("separation", 6)
 		col.add_child(ar)
@@ -1453,7 +1538,10 @@ func open_smith(b: Dictionary) -> void:
 		l.custom_minimum_size.x = 600
 		row.add_child(l)
 		var diff := Items.power(it) - Items.power(p.gear[it.slot])
+		l.tooltip_text = Items.tooltip(it, p.gear[it.slot])
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
 		var bb := Button.new()
+		bb.tooltip_text = l.tooltip_text
 		bb.text = "Купити %d💰 %s" % [int(it.price), "▲" if diff > 0 else ""]
 		bb.add_theme_font_size_override("font_size", 15)
 		bb.disabled = int(p.gold) < int(it.price)
@@ -1658,6 +1746,8 @@ func open_tavern(b: Dictionary) -> void:
 	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
 	_button(h, "🍳 Кухня", func(): open_kitchen(b))
+	var rq := _button(h, "📜 Прохання містян", func(): open_requests(b))
+	rq.add_theme_color_override("font_color", Game.C_GOLD)
 	var F := Fun.festival()
 	if not F.is_empty():
 		var fb := _button(h, "%s %s!" % [F.icon, F.name], func(): open_festival(b))
@@ -1920,8 +2010,9 @@ func open_legend_meet(id: String) -> void:
 func open_hearts() -> void:
 	var s := Bonds.st()
 	var p := Player.ensure(Game.state)
-	var pv := _vbox_panel("💞 Серця й загін", 1040)
+	var pv := _vbox_panel("💞 Серця й загін", 1400)
 	var v: VBoxContainer = pv[1]
+	_tab_strip(v, "hearts")
 	_info(v, "Загін: %d/%d · 💰 %d · Ти: %s" % [s.party.size(), Bonds.party_cap(), int(p.gold), "героїня" if s.gender == "f" else "герой"], 17, Game.C_GOLD)
 	var top := _row(v)
 	_small_btn(top, "🏡 Родина (F)", open_family)
@@ -2374,7 +2465,7 @@ func open_stash(b: Dictionary) -> void:
 			bt.add_theme_color_override("font_color", Items.RARITY[int(it.rarity)].col)
 			bt.add_theme_font_size_override("font_size", 15)
 			bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			bt.tooltip_text = Items.describe(it)
+			bt.tooltip_text = Items.tooltip(it, p.gear.get(it.slot)) if it.has("slot") else Items.describe(it)
 			bt.pressed.connect(func():
 				if side == "bag":
 					if h.stash.size() < Estate.stash_cap():
@@ -2540,8 +2631,10 @@ func open_clan(b: Dictionary = {}, tab: String = "main") -> void:
 		_open_clan_found(b)
 		return
 	var c := Clan.st()
-	var pv := _vbox_panel("%s Клан «%s»" % [c.icon, c.name], 1040)
+	var pv := _vbox_panel("%s Клан «%s»" % [c.icon, c.name], 1400)
 	var v: VBoxContainer = pv[1]
+	if b.is_empty():
+		_tab_strip(v, "clan")
 	var need := Clan.xp_need(int(c.lvl))
 	_info(v, "«%s» · рівень %d%s · 💰 у скарбниці %d · членів %d/%d · зала: %s" % [c.motto, int(c.lvl),
 		" (%d/%d досв.)" % [int(c.xp), need] if int(c.lvl) < Clan.MAX_LVL else " (макс.)", int(c.bank), c.members.size(), Clan.member_cap(), world.wd.baronies[int(c.seat)].name], 17, Game.C_GOLD)
@@ -2564,8 +2657,10 @@ func open_clan(b: Dictionary = {}, tab: String = "main") -> void:
 
 
 func _open_clan_found(b: Dictionary) -> void:
-	var pv := _vbox_panel("🏯 Заснувати клан", 900)
+	var pv := _vbox_panel("🏯 Заснувати клан", 1400)
 	var v: VBoxContainer = pv[1]
+	if b.is_empty():
+		_tab_strip(v, "clan")
 	var err := Clan.can_found()
 	var in_guild: bool = not b.is_empty() and Defs.SETTLEMENT.get(b.get("type", ""), {}).get("services", []).has("Гільдія")
 	_info(v, "Реєстраторка дістає товстезну книгу: «Клан — це скарбниця, зала, свої люди й вічні суперечки, хто миє посуд. Внесок — %d 💰. Потрібні %d рівень і ранг гільдії %s.»" % [Clan.COST, Clan.MIN_LVL, Guild.RANKS[Clan.MIN_RANK]], 17, Color("#ffd6ec"))
@@ -2925,8 +3020,9 @@ func open_skills() -> void:
 	var p := Player.ensure(Game.state)
 	var C := Player.cls(p)
 	var T := Classes.tier(p)
-	var pv := _vbox_panel("📖 Книга навичок · %s %s" % [T.icon, T.title], 1000)
+	var pv := _vbox_panel("📖 Книга навичок · %s %s" % [T.icon, T.title], 1400)
 	var v: VBoxContainer = pv[1]
+	_tab_strip(v, "skills")
 	_info(v, "Шлях: %s  ·  %s" % [" → ".join(PackedStringArray(T.path)), T.tier_name], 17, Game.C_ACCENT2)
 	var pend := Classes.pending(p)
 	var top := HBoxContainer.new()
@@ -3298,6 +3394,12 @@ func open_army_battle(a: Dictionary) -> void:
 	_info(v, "Твоя сила: %d (військо %d + ти %d) проти %d · співвідношення ×%.2f" % [int(Army.power(p) + Army.hero_power(p)), int(Army.power(p)), int(Army.hero_power(p)), int(Army.enemy_power(pol, a)), od], 17, Game.C_GOLD)
 	_info(v, verdict, 17, Color("#ffd6ec"))
 	var h := _row(v)
+	if a.get("saga", false):
+		_info(v, "Це легіон самого Малдраґора. Його не здолати числом — треба вбити генерала в справжньому бою!", 17, Color("#ff9d9d"))
+		var gb := _small_btn(h, "🗡️ Битися з генералом!", func():
+			close_overlay()
+			world.start_ambush(Saga.legion_fight(p, a), {"saga_legion": int(a.id)}))
+		gb.add_theme_color_override("font_color", Game.C_GOLD)
 	_small_btn(h, "⚔️ До бою!", func():
 		var res := Army.attack(p, pol, a)
 		Audio.sfx("cannon" if res.win else "hurt")
@@ -3595,3 +3697,200 @@ func open_goddess_call(t: Dictionary) -> void:
 		btns.append(b)
 	_show_overlay(pv[0], 0.5)
 	(btns[0] as Button).grab_focus.call_deferred()
+
+
+# ---------------------------------------------------------------- сюжет і прохання (v0.28)
+
+func _goddess_box(v: VBoxContainer, text: String, title := "Люмі") -> VBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	v.add_child(row)
+	var pic := TextureRect.new()
+	pic.texture = load("res://assets/art/goddess.png")
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.custom_minimum_size = Vector2(230, 290)
+	row.add_child(pic)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(col)
+	var txt := Game.make_label("%s: «%s»" % [title, text], 19, Color("#ffe6f4"), 3)
+	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt.custom_minimum_size.x = 640
+	col.add_child(txt)
+	return col
+
+
+## Люмі дзвонить з новим розділом сюжету. Репліки — по одній, «Далі».
+func open_saga_call(C: Dictionary) -> void:
+	var pv := _vbox_panel("📞 Люмі: %s" % C.title, 960)
+	var v: VBoxContainer = pv[1]
+	var lines: Array = C.lumi
+	var col := _goddess_box(v, str(lines[0]))
+	var txt: Label = col.get_child(0)
+	Voice.say("Богиня Люмі", str(lines[0]))
+	Audio.sfx("goddess", -4.0, 0.0)
+	var idx := [0]
+	var goals := VBoxContainer.new()
+	goals.visible = false
+	col.add_child(goals)
+	goals.add_child(Game.make_label("Нове завдання:", 17, Game.C_GOLD, 3))
+	for g in C.goals:
+		goals.add_child(Game.make_label("• " + str(g.text), 17, Color.WHITE, 2))
+		var hl := Game.make_label("   💡 " + Saga.hint(g, Player.ensure(Game.state)), 15, Color(1, 1, 1, 0.65), 2)
+		hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hl.custom_minimum_size.x = 620
+		goals.add_child(hl)
+	var nb := Button.new()
+	nb.text = "Далі ▶" if lines.size() > 1 else "Зрозуміло! 📜"
+	col.add_child(nb)
+	nb.pressed.connect(func():
+		idx[0] += 1
+		if idx[0] < lines.size():
+			txt.text = "Люмі: «%s»" % lines[idx[0]]
+			Voice.say("Богиня Люмі", str(lines[idx[0]]))
+			if idx[0] == lines.size() - 1:
+				nb.text = "Зрозуміло! 📜"
+				goals.visible = true
+			return
+		Voice.stop()
+		world.saga_accept()
+		close_overlay()
+		banner(C.title, "Нове сюжетне завдання — Q: журнал квестів, N: шлях до цілі.")
+		Audio.sfx("quest"))
+	if lines.size() == 1:
+		goals.visible = true
+	_show_overlay(pv[0], 0.5)
+	nb.grab_focus.call_deferred()
+
+
+func open_saga_done(r: Dictionary) -> void:
+	var pv := _vbox_panel("✨ %s — завершено!" % r.title, 960)
+	var v: VBoxContainer = pv[1]
+	var col := _goddess_box(v, str(r.text))
+	Voice.say("Богиня Люмі", str(r.text))
+	Audio.sfx("levelup")
+	col.add_child(Game.make_label(str(r.reward), 18, Game.C_GOLD, 3))
+	var nxt := Saga.chapter()
+	if not nxt.is_empty():
+		col.add_child(Game.make_label("Наступний розділ Люмі розповість з %d рівня." % int(nxt.lvl), 15, Color(1, 1, 1, 0.6), 2))
+	var b := _button(col, "Дякую, Люмі! 💖", func():
+		Voice.stop()
+		close_overlay())
+	set_player(Player.short(Player.ensure(Game.state)))
+	_show_overlay(pv[0], 0.5)
+	b.grab_focus.call_deferred()
+
+
+## Знайдено Осколок Печаті — Малдраґор відповідає.
+func open_saga_shard(n: int, lord: String) -> void:
+	var pv := _vbox_panel("🔱 Осколок Печаті %d/3" % n, 900)
+	var v: VBoxContainer = pv[1]
+	_info(v, "У скрині боса холодно світиться уламок древньої Печаті. Він гуде, наче розлючений джміль. Десь далеко хтось гарчить.", 17, Color("#ffe6b3"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	v.add_child(row)
+	var face := Game.make_label("👿", 96, Color.WHITE, 0)
+	row.add_child(face)
+	var said := Game.make_label("Володар Демонів Малдраґор: «%s»" % lord, 19, Color("#ff9d9d"), 3)
+	said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	said.custom_minimum_size.x = 720
+	row.add_child(said)
+	Voice.say("Володар Демонів Малдраґор", lord)
+	var c := _button(v, "Хай лише спробує 😤", func():
+		Voice.stop()
+		close_overlay())
+	_show_overlay(pv[0], 0.6)
+	c.grab_focus.call_deferred()
+
+
+## Журнал квестів (Q): сюжет, прохання містян, завдання гільдії.
+func open_quests() -> void:
+	var p := Player.ensure(Game.state)
+	var s := Saga.st()
+	var pv := _vbox_panel("📜 Журнал квестів", 1400)
+	var v: VBoxContainer = pv[1]
+	_tab_strip(v, "quests")
+	var lst := _scroll_list(v, 520)
+	var C := Saga.chapter()
+	if bool(s.done):
+		_left(lst, "👑 Сюжет завершено! Малдраґора запечатано. Тепер Дивосвіт — твій: будуй землі, заводь родину, кошмар Глибин чекає.", 18, Game.C_GOLD)
+	elif C.is_empty():
+		pass
+	elif int(s.given) != int(s.ch):
+		_left(lst, "📜 %s" % C.title, 20, Game.C_GOLD)
+		_left(lst, "Люмі зателефонує з цим розділом, коли досягнеш %d рівня (зараз %d)." % [int(C.lvl), int(p.lvl)], 16, Color(1, 1, 1, 0.65))
+	else:
+		_left(lst, "📜 %s" % C.title, 20, Game.C_GOLD)
+		_left(lst, "Люмі: «%s»" % str(C.lumi[-1]), 15, Color("#ffd6ec"))
+		var gi := 0
+		for g in C.goals:
+			var ok := Saga.goal_done(g, p)
+			_left(lst, "%s %s — %d/%d" % ["✅" if ok else "⬜", g.text, mini(Saga.value(g, p), int(g.n)), int(g.n)], 17, Color("#7dff9a") if ok else Color.WHITE)
+			if not ok:
+				_left(lst, "   💡 " + Saga.hint(g, p), 15, Color(1, 1, 1, 0.65))
+				var gidx := gi
+				var tb := _small_btn(lst, "🎯 Вести сюди (N)", func():
+					Nav.st().track = gidx
+					close_overlay()
+					toast("🎯 Ціль на трекері. N — прокласти шлях.", Game.C_ACCENT2))
+				tb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			gi += 1
+		if C.id == "seal":
+			_left(lst, "🔱 Осколки: %d/3" % Saga.shards_got(), 17, Game.C_GOLD)
+	lst.add_child(HSeparator.new())
+	_left(lst, "🏘️ Прохання містян (%d/%d) — беруть у тавернах · виконано всього: %d" % [s.side.size(), Saga.SIDE_MAX, int(s.side_done)], 18, Game.C_GOLD)
+	if s.side.is_empty():
+		_left(lst, "Порожньо. Зазирни в таверну — там завжди комусь щось треба.", 15, Color(1, 1, 1, 0.55))
+	for i in s.side.size():
+		var q: Dictionary = s.side[i]
+		_left(lst, "%s %s · 💰 %d · ✨ %d" % [q.icon, Saga.side_line(q), int(q.gold), int(q.xp)], 17)
+		_left(lst, "   «%s»" % q.text, 15, Color("#ffd6ec"))
+		var qi: int = i
+		var db := _small_btn(lst, "✖ Відмовитися", func():
+			Saga.drop_side(qi)
+			open_quests())
+		db.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	lst.add_child(HSeparator.new())
+	var ga: Array = Guild.state().active
+	_left(lst, "📋 Гільдія: %d активних" % ga.size(), 18, Game.C_GOLD)
+	for q in ga:
+		_left(lst, "• %s — %d/%d" % [q.name, mini(int(q.have), int(q.need)), int(q.need)], 16)
+	lst.add_child(HSeparator.new())
+	var past: Array = []
+	for k in mini(int(s.ch), Saga.CHAPTERS.size()):
+		past.append(Saga.CHAPTERS[k].title)
+	if not past.is_empty():
+		_left(lst, "Завершені розділи: " + " · ".join(PackedStringArray(past)), 15, Color(1, 1, 1, 0.55))
+	var c := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.5)
+	c.grab_focus.call_deferred()
+
+
+## Прохання містян у таверні.
+func open_requests(b: Dictionary) -> void:
+	var p := Player.ensure(Game.state)
+	var pv := _vbox_panel("📜 Прохання містян · %s" % b.name, 960)
+	var v: VBoxContainer = pv[1]
+	_info(v, "На дошці біля шинквасу — записки, приколоті виделками. Нові з'являються щотижня. Узяти можна %d одночасно (зараз %d)." % [Saga.SIDE_MAX, Saga.st().side.size()], 16, Color("#ffd6ec"))
+	var bd := Saga.board(world.wd, b, p)
+	if bd.is_empty():
+		_info(v, "Сьогодні ніхто нічого не просить. Підозріло щасливе місто.", 16, Color(1, 1, 1, 0.6))
+	for q in bd:
+		_info(v, "%s %s: «%s»" % [q.icon, q.who, q.text], 17)
+		var row := _row(v)
+		_info(row, "Нагорода: %d 💰 · %d досвіду" % [int(q.gold), int(q.xp)], 15, Game.C_GOLD).custom_minimum_size.x = 360
+		var qq: Dictionary = q
+		var tb := _small_btn(row, "✅ Узятися" if not q.taken else "Уже взято", func():
+			var err := Saga.take_side(qq)
+			if err != "":
+				toast(err, Color("#ffb3b3"))
+				return
+			toast("📜 Прохання прийнято! Q — журнал квестів.", Game.C_GOLD)
+			open_requests(b), q.taken)
+	var h := _row(v)
+	_small_btn(h, "Назад", func(): open_tavern(b))
+	var c := _small_btn(h, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.4)
+	c.grab_focus.call_deferred()

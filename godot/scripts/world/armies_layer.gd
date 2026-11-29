@@ -5,6 +5,14 @@ extends Node2D
 
 var world  # world.gd
 var labels: Array = []
+var _mtex := {}
+
+
+func _mon_tex(kind: String) -> Texture2D:
+	if not _mtex.has(kind):
+		var path := "res://assets/art/monsters/%s.png" % kind
+		_mtex[kind] = load(path) if ResourceLoader.exists(path) else null
+	return _mtex[kind]
 
 
 func _seen(p: Vector2) -> bool:
@@ -95,10 +103,52 @@ func _draw() -> void:
 			continue
 		var u := cell * 0.55 * k
 		var col := Color("#ff8fd0") if h.rival else Color("#ffe27a")
-		draw_circle(p, u * 1.4, Color(col, 0.25 + 0.1 * sin(t * 5.0 + int(h.id))))
-		_star(p, u, col)
-		if z >= 1.6:
-			labels.append([p + Vector2(0, u * 1.2), "%s (рів. %d)" % [h.name, h.lvl], 12, col, false])
+		var walking: bool = not h.path.is_empty()
+		var hb := absf(sin(t * 7.0 + int(h.id))) * u * 0.25 if walking else 0.0
+		# маленький чібі-герой: тінь, плащ, голова, меч
+		draw_set_transform(p + Vector2(0, u * 0.9), 0, Vector2(1, 0.35))
+		draw_circle(Vector2.ZERO, u * 0.7, Color(0, 0, 0, 0.3))
+		draw_set_transform(Vector2.ZERO)
+		var hp := p + Vector2(0, -hb)
+		draw_circle(hp, u * 1.5, Color(col, 0.18 + 0.08 * sin(t * 5.0 + int(h.id))))
+		draw_colored_polygon(PackedVector2Array([hp + Vector2(-u * 0.55, u * 0.9), hp + Vector2(u * 0.55, u * 0.9), hp + Vector2(u * 0.3, -u * 0.1), hp + Vector2(-u * 0.3, -u * 0.1)]), col.darkened(0.25))
+		draw_circle(hp + Vector2(0, -u * 0.45), u * 0.42, Color("#ffe0c8"))
+		draw_arc(hp + Vector2(0, -u * 0.55), u * 0.44, PI, TAU, 10, col, u * 0.25)
+		var sw := sin(t * 7.0 + int(h.id)) * 0.4 if walking else 0.0
+		draw_line(hp + Vector2(u * 0.5, u * 0.2), hp + Vector2(u * 0.5, u * 0.2) + Vector2.from_angle(-1.2 + sw) * u * 1.1, Color("#e8eef8"), u * 0.16, true)
+		if z >= 1.0:
+			labels.append([p + Vector2(0, u * 1.3), "%s%s (рів. %d)" % ["⚔️ " if h.rival else "", h.name, h.lvl], 12, col, false])
+	# мандрівні зграї монстрів
+	for r in Roamers.list():
+		var pc := Vector2(float(r.x), float(r.y))
+		var p := pc * cell
+		if not vr.has_point(p) or not _seen(pc):
+			continue
+		var hunter: bool = r.get("hunter", false)
+		var u := cell * 0.8 * k
+		var tex := _mon_tex(str(r.kind))
+		var bob := absf(sin(t * 6.0 + int(r.id))) * u * 0.15
+		draw_set_transform(p + Vector2(0, u * 0.45), 0, Vector2(1, 0.35))
+		draw_circle(Vector2.ZERO, u * 0.8, Color(0, 0, 0, 0.32))
+		draw_set_transform(Vector2.ZERO)
+		if hunter:
+			draw_circle(p, u * 1.3, Color(1, 0.15, 0.1, 0.25 + 0.12 * sin(t * 6.0)))
+		elif not r.get("calm", false):
+			draw_arc(p, u * 1.05, 0, TAU, 24, Color(1, 0.45, 0.35, 0.55), 1.6 / z, true)
+		var fl := 1.0 if float(r.tx) >= float(r.x) else -1.0
+		for i in mini(3, int(r.n)):
+			var off := Vector2((i - 1) * u * 0.55, -i % 2 * u * 0.2)
+			var sz := u * (1.3 if i == 0 else 0.95)
+			var q := p + off + Vector2(0, -bob)
+			if tex != null:
+				var w := sz * tex.get_width() / float(tex.get_height())
+				draw_set_transform(q, 0, Vector2(fl, 1))
+				draw_texture_rect(tex, Rect2(-w / 2, -sz, w, sz), false, Color(1, 0.6, 0.6) if hunter else Color.WHITE)
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_circle(q + Vector2(0, -sz * 0.4), sz * 0.4, Color("#a05cff"))
+		if z >= 0.9:
+			labels.append([p + Vector2(0, u * 0.7), "%s %s ×%d · рів. %d" % [Roamers.icon(r), r.name, int(r.n), int(r.lvl)], 12, Color("#ff9d9d") if hunter else Color("#ffd6c2"), false])
 	# мітки гравця
 	for pin in Nav.st().pins:
 		var pp := (Vector2(float(pin[0]), float(pin[1])) + Vector2(0.5, 0.5)) * cell

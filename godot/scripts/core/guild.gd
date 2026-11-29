@@ -208,6 +208,7 @@ static func turn_in(i: int) -> String:
 	g.points = int(g.points) + pts
 	g.done = int(g.done) + 1
 	g.active.remove_at(i)
+	Saga.note("guild")
 	var txt := "+%d 💰 · +%d досвіду · +%d очок гільдії" % [gold, int(q.xp), pts]
 	for t in Clan.add_xp(15 + int(q.pts)):
 		txt += " · " + t

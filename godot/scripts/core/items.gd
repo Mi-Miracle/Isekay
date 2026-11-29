@@ -131,3 +131,25 @@ static func describe(it: Dictionary) -> String:
 	if float(it.get("speed", 0.0)) > 0:
 		parts.append("швидкість +%d%%" % int(round(float(it.speed) * 100)))
 	return "%s · рів. %d · %s" % [RARITY[int(it.rarity)].name, int(it.lvl), ", ".join(PackedStringArray(parts))]
+
+
+## Порівняння з одягненою річчю: «атака +12 · захист −3 · ❤ +20». Порожній рядок, якщо все однаково.
+static func compare(it: Dictionary, cur) -> String:
+	var c: Dictionary = cur if cur is Dictionary else {}
+	var parts: Array = []
+	for k in [["atk", "атака", 1.0, ""], ["def", "захист", 1.0, ""], ["hp", "❤", 1.0, ""], ["mp", "✦", 1.0, ""], ["crit", "крит", 100.0, "%"], ["speed", "швидкість", 100.0, "%"]]:
+		var d := (float(it.get(k[0], 0.0)) - float(c.get(k[0], 0.0))) * float(k[2])
+		var n := int(round(d))
+		if n != 0:
+			parts.append("%s %s%d%s" % [k[1], "+" if n > 0 else "−", absi(n), k[3]])
+	return " · ".join(PackedStringArray(parts))
+
+
+## Підказка при наведенні: опис + різниця з тим, що вдягнено в цей слот.
+static func tooltip(it: Dictionary, cur) -> String:
+	var t := "%s\n%s" % [it.name, describe(it)]
+	if not (cur is Dictionary):
+		return t + "\n\nСлот порожній — будь-що краще, ніж нічого ▲"
+	var d := compare(it, cur)
+	var pw := power(it) - power(cur)
+	return t + "\n\nПроти «%s»:\n%s\n%s" % [cur.name, d if d != "" else "те саме", "▲ краще" if pw > 0 else ("▼ гірше" if pw < 0 else "= так само")]
