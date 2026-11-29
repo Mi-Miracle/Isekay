@@ -904,7 +904,7 @@ static func band_power(b: Dictionary) -> float:
 	for k in b.troops:
 		if Army.TROOPS.has(k):
 			s += float(Army.TROOPS[k].power) * int(b.troops[k])
-	return s * (1.0 + minf(0.5, 0.05 * int(b.get("wins", 0)))) * (1.0 + Orgs.captain_bonus(b) + Orgs.office_bonus("marshal") * 0.5 + Paths.bonus("band_power") + Ventures.doctrine_power())
+	return s * (1.0 + minf(0.5, 0.05 * int(b.get("wins", 0)))) * (1.0 + Orgs.captain_bonus(b) + Orgs.office_bonus("marshal") * 0.5 + Paths.bonus("band_power") + Ventures.doctrine_power() + Court.general_bonus(b))
 
 
 static func band_text(b: Dictionary) -> String:

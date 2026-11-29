@@ -834,7 +834,22 @@ func open_dungeon(d: Dictionary) -> void:
 	if Great.is_great(int(d.id)):
 		var MA := Great.art(int(d.id))
 		_info(v, "%s Велике підземелля! Одне з семи. %s\nНа сотому рівні — міфічний артефакт %s %s: %s" % [Great.of(int(d.id)).icon, Great.of(int(d.id)).rumor, MA.icon, MA.name, MA.desc], 16, Game.C_GOLD)
-	if not d.final and d.type != "hellgate" and (Great.is_great(int(d.id)) or has_dp):
+	if bool(d.get("isle", false)):
+		_info(v, "🏝️ Підземелля твого острова: під ним — Глибини на 100 рівнів.", 16, Color("#9ad8ff"))
+	var hl := Holdings.held(int(d.id))
+	if not d.final and d.type != "hellgate":
+		if not hl.is_empty():
+			_info(v, "🏴 Під твоїм контролем · рівень %d · охорона %d · дохід %d 💰%s" % [int(hl.lvl), int(hl.guards), int(hl.earned), " · ⚠️ монстри відбили — зачисти знову!" if int(hl.lost_day) >= 0 else ""], 16, Game.C_GOLD)
+		else:
+			var hrow := HBoxContainer.new()
+			hrow.alignment = BoxContainer.ALIGNMENT_CENTER
+			v.add_child(hrow)
+			var cc := Holdings.capture_cost(d)
+			_button(hrow, "🏴 Захопити %s (%s)" % ["шахту" if Holdings.is_mine(d) else "підземелля", "%d 💰" % cc if cc > 0 else "безкоштовно"], func():
+				if not _err(Holdings.capture(d)):
+					toast("🏴 «%s» тепер твоє! %s" % [d.name, "Руда йде на ринок, золото — у скарбницю." if Holdings.is_mine(d) else "Авантюристи вже нишпорять поверхами."], Game.C_GOLD, 6.0)
+					open_dungeon(d))
+	if not d.final and d.type != "hellgate" and (Great.is_great(int(d.id)) or has_dp or bool(d.get("isle", false))):
 		var dp: Dictionary = p.get("depths", {}).get(str(int(d.id)), {"best": 0, "max": 0})
 		if p.cleared.has(int(d.id)):
 			_info(v, "🕳️ Під підземеллям — Глибини: 100 рівнів, туман, на кожному Вартовий запечатує сходи, кожен 10-й рівень — бос і контрольна точка. Найглибше: %d · контрольна точка: %d." % [int(dp.max), int(dp.best)], 16, Color("#c9a7ff"))
@@ -4428,7 +4443,9 @@ func open_army_battle(a: Dictionary) -> void:
 			close_overlay()
 			world.start_ambush(Saga.legion_fight(p, a), {"saga_legion": int(a.id)}))
 		gb.add_theme_color_override("font_color", Game.C_GOLD)
-	_small_btn(h, "⚔️ До бою!", func():
+	var tb := _small_btn(h, "🎯 Командувати боєм (покроково)", func(): open_tactics(a))
+	tb.add_theme_color_override("font_color", Color("#9ad8ff"))
+	_small_btn(h, "⚔️ Швидкий бій", func():
 		var res := Army.attack(p, pol, a)
 		Audio.sfx("cannon" if res.win else "hurt")
 		close_overlay()
@@ -5062,3 +5079,27 @@ func _quick(key: String) -> void:
 			open_inventory()
 		"J":
 			open_chronicle()
+
+
+
+## v0.37: покроковий бій армій — твоя дружина, герой і загони поблизу проти ворожої армії.
+func open_tactics(a: Dictionary) -> void:
+	close_overlay()
+	var hc := Vector2(world.hero_cell())
+	var near: Array = Domain.st().bands.filter(func(b): return Vector2(float(b.x), float(b.y)).distance_to(hc) < 10.0)
+	var t := Tactics.new()
+	t.setup(self, a, near)
+	t.finished.connect(func(res):
+		var p := Player.ensure(Game.state)
+		var r := Army.resolve_tactical(p, world.pol, a, res)
+		close_overlay()
+		Audio.sfx("cannon" if r.win else "hurt")
+		if r.win:
+			banner("Перемога!", "Полягло %s ворогів%s · +%d 💰 · +%d ⭐ · твої втрати: %d" % [Politics.fmt(r.killed), " — армію розбито вщент!" if r.destroyed else "", r.gold, r.fame, r.lost])
+		elif res.fled:
+			banner("Відступ", "Ти вивів(ла) людей з поля бою. Втрати: %d. Наступного разу — інша тактика!" % r.lost)
+		else:
+			banner("Поразка…", "Ворогів полягло %s, твоїх — %d. Люмі мовчки подає хустинку." % [Politics.fmt(r.killed), r.lost])
+		world._update_near()
+		world.armies_layer.queue_redraw())
+	_show_overlay(t, 0.0, false)

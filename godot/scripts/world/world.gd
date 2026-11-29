@@ -88,6 +88,7 @@ func _on_generated(data: WorldData) -> void:
 	wd = data
 	Great.apply(wd)
 	Island.apply(wd)
+	Holdings.place_isle(wd)
 	Game.world = wd
 	Domain.migrate(wd)
 	pol = Politics.new(wd)
@@ -671,6 +672,13 @@ func _tick_days() -> void:
 			hud.toast(pm, Color("#e8d0ff"), 6.0)
 		for em in Economy.daily(pol):
 			hud.toast(em, Color("#ffe6a8"), 5.0)
+		for hm in Holdings.daily(pol):
+			hud.toast(hm, Color("#c9f0ff"), 6.0)
+		for cm2 in Court.daily(pol):
+			hud.toast(cm2, Color("#ffd6ec"), 6.0)
+		if Holdings.st().has("reveal"):
+			reveal_cells(Holdings.st().reveal, 255)
+			Holdings.st().erase("reveal")
 		_event_check()
 		if Saga.hunters_due(int(Game.state.day_ticked)) and not Game.selftest:
 			var hr := Roamers.send_hunters(wd, hero_cell(), int(Player.ensure(Game.state).lvl))
@@ -1585,6 +1593,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v37":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v37(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v36":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v36(tree, Player.ensure(Game.state))
@@ -1924,6 +1937,7 @@ func _selftest() -> void:
 	await _selftest_v34(tree, pl2)
 	await _selftest_v35(tree, pl2)
 	await _selftest_v36(tree, pl2)
+	await _selftest_v37(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -3482,4 +3496,92 @@ func _selftest_v36(tree: SceneTree, pl: Dictionary) -> void:
 	hud.open_throne("char")
 	await tree.create_timer(0.45).timeout
 	Selftest.shot(self, "36g_char")
+	hud.close_overlay()
+
+
+
+## v0.37: двір і династія (гості, посади, освіта дітей), покроковий бій армій, 8 підземель острова,
+## захоплення шахт і підземель, контракти власної гільдії.
+func _selftest_v37(tree: SceneTree, pl: Dictionary) -> void:
+	Ventures.bind(pol)
+	pl.gold = int(pl.gold) + 80000
+	var isle: Array = Holdings.isle_dungeons(wd)
+	var isle_ok: bool = isle.size() == 8 and isle.all(func(d): return Island.on_island(wd, Vector2i(int(d.x), int(d.y))))
+	if not Island.owned():
+		Island.grant(wd)
+	# захоплення: шахта й підземелля острова
+	var mine_d: Dictionary = isle.filter(func(d): return Holdings.is_mine(d))[0] if isle.any(func(d): return Holdings.is_mine(d)) else isle[0]
+	var dun_d: Dictionary = isle.filter(func(d): return not Holdings.is_mine(d))[0]
+	var c0 := Holdings.capture(dun_d)  # має відмовити: не зачищено
+	pl.cleared.append(int(mine_d.id))
+	pl.cleared.append(int(dun_d.id))
+	var c1 := Holdings.capture(mine_d)
+	var c2 := Holdings.capture(dun_d)
+	var tr0 := int(Domain.st().treasury)
+	for i in 6:
+		Holdings.daily(pol)
+	var hold_ok: bool = c0 != "" and c1 == "" and c2 == "" and int(Domain.st().treasury) > tr0 and Holdings.held(int(mine_d.id)).get("mined", 0) > 0
+	# своя гільдія: контракт на зачистку
+	var t0: Dictionary = Domain.towns()[0]
+	Domain.set_lvl(t0, "guild_adv", 2)
+	Orgs.guild("adv").members = 30
+	var n_cl: int = pl.cleared.size()
+	var iss := Holdings.issue("clear")
+	for ct in Holdings.st().contracts:
+		ct.due = int(pol.P.day)
+	var msgs := Holdings.daily(pol)
+	var guild_ok: bool = iss == "" and Holdings.st().contracts.is_empty() and msgs.size() >= 1
+	# двір: гості, запрошення, посада, освіта дитини, генерал
+	Court.st().guest_day = -99
+	var gs_n := Court.guests().size()
+	var inv := Court.invite(0)
+	var cid := int(Court.st().list[Court.st().list.size() - 1].id) if not Court.st().list.is_empty() else -1
+	var ap := Court.appoint(cid, "steward")
+	Family.st().kids.append({"name": "Тестовенко", "female": false, "born": int(Game.state.day_ticked) - 100, "talent": ["📚", "читає все"]})
+	var kid: Dictionary = Family.st().kids[Family.st().kids.size() - 1]
+	Court.set_focus(kid, "int")
+	var inv2 := Court.invite(0) if not Court.guests().is_empty() else "нема"
+	var cid2 := int(Court.st().list[Court.st().list.size() - 1].id)
+	var tt := Court.set_tutor(kid, cid2)
+	for i in 5:
+		Court.daily(pol)
+	var court_ok: bool = gs_n >= 2 and inv == "" and ap == "" and Orgs.ensure().offices.has("steward") and int(Court.edu(kid).xp) > 0 and tt == ""
+	Selftest.step("v37_court_holds", isle_ok and hold_ok and guild_ok and court_ok,
+		"острів: %d підземель %s · захоплення «%s»/«%s»/«%s» · скарбниця %d→%d · гільдія «%s» %s · гості %d, запрошення «%s», посада «%s», наставник «%s», освіта %d" % [
+		isle.size(), isle_ok, c0, c1, c2, tr0, int(Domain.st().treasury), iss, msgs, gs_n, inv, ap, tt, int(Court.edu(kid).xp)])
+	hud.open_throne("court")
+	await tree.create_timer(0.45).timeout
+	Selftest.shot(self, "37a_court")
+	hud.open_throne("holds")
+	await tree.create_timer(0.45).timeout
+	Selftest.shot(self, "37b_holds")
+	hud.open_dungeon(isle[3])
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "37c_isle_dungeon")
+	hud.close_overlay()
+	# покроковий бій
+	var rid := -1
+	for S in pol.P.realms:
+		if not bool(S.dead) and not pol.is_demon(int(S.id)):
+			rid = int(S.id)
+			break
+	Army.st().troops = {"militia": 60, "archers": 40, "knights": 20, "mages": 8}
+	var a := {"id": 99999, "name": "Тестова армія", "realm": rid, "size": 2600.0, "morale": 1.0}
+	hud.open_tactics(a)
+	await tree.create_timer(0.6).timeout
+	var tac: Tactics = null
+	for ch in hud._overlay.get_children():
+		if ch is Tactics:
+			tac = ch
+	if tac != null:
+		tac.click(tac.units[0].pos)
+		await tree.create_timer(0.3).timeout
+	Selftest.shot(self, "37d_tactics")
+	var units0: int = tac.units.size() if tac != null else 0
+	var size0 := float(a.size)
+	if tac != null:
+		tac.auto_resolve()
+	await tree.create_timer(0.5).timeout
+	var tac_ok: bool = units0 >= 6 and float(a.size) < size0 and not hud.is_modal()
+	Selftest.step("v37_tactics", tac_ok, "стеків %d · ворог %d → %d · вікно закрито %s" % [units0, int(size0), int(a.size), not hud.is_modal()])
 	hud.close_overlay()

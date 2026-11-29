@@ -86,23 +86,37 @@ static func _open_sea(wd: WorldData, c: Vector2i, r: int) -> bool:
 	return true
 
 
+static func _clear_of_land(wd: WorldData, q: Vector2i, own: int) -> bool:
+	for yy in range(-2, 3):
+		for xx in range(-2, 3):
+			var o := q + Vector2i(xx, yy)
+			if wd.in_bounds(o) and Defs.is_land(wd.terrain_at(o)) and int(wd.comp[o.y * Defs.W + o.x]) != own:
+				return false
+	return true
+
+
 static func _raise(wd: WorldData, c: Vector2i, rng: Rng) -> void:
 	var new_comp := wd.comp_sizes.size()
 	var sizes := wd.comp_sizes
 	sizes.append(0)
 	var ph := rng.next() * TAU
 	var land := 0
-	for dy in range(-9, 10):
-		for dx in range(-11, 12):
+	# v0.37: острів більший (місце для 8 підземель), але не зливається з іншою сушею
+	for dy in range(-14, 15):
+		for dx in range(-17, 18):
 			var q := c + Vector2i(dx, dy)
+			if not wd.in_bounds(q):
+				continue
 			var a := atan2(float(dy), float(dx))
-			var rr := 8.0 + 1.8 * sin(a * 3.0 + ph) + 1.2 * cos(a * 5.0 + ph * 2.0)
+			var rr := 13.0 + 2.2 * sin(a * 3.0 + ph) + 1.4 * cos(a * 5.0 + ph * 2.0)
 			var d := Vector2(dx, dy * 1.25).length()
 			if d > rr:
 				continue
 			var i := q.y * Defs.W + q.x
+			if d > 8.0 and not _clear_of_land(wd, q, new_comp):
+				continue
 			var t: int = Defs.T.BEACH
-			if d < rr - 1.3:
+			if d < rr - 1.6:
 				var nz := sin(q.x * 0.7 + ph) + cos(q.y * 0.6 - ph)
 				t = Defs.T.PLAINS
 				if nz > 0.9:

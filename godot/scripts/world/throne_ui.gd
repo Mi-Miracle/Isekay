@@ -4,8 +4,8 @@
 class_name ThroneUI
 extends RefCounted
 
-const TABS := [["char", "👤 Персонаж"], ["paths", "🧭 Шляхи"], ["peaks", "🌟 Амбіції"], ["diplo", "🕊️ Дипломатія"], ["intrigue", "🗡️ Інтриги"],
-	["trade", "💰 Торгівля"], ["war", "⚔️ Війна"], ["awards", "🎖️ Нагороди"], ["story", "📖 Сюжети"]]
+const TABS := [["char", "👤 Персонаж"], ["court", "👑 Двір і династія"], ["paths", "🧭 Шляхи"], ["peaks", "🌟 Амбіції"], ["diplo", "🕊️ Дипломатія"], ["intrigue", "🗡️ Інтриги"],
+	["trade", "💰 Торгівля"], ["holds", "🏴 Шахти й гільдія"], ["war", "⚔️ Війна"], ["awards", "🎖️ Нагороди"], ["story", "📖 Сюжети"]]
 
 # аніме-палітра: глибокий індиго, сакура, лаванда, м'ята, небо, вершки
 const BG := Color("#1f1838")
@@ -205,7 +205,7 @@ static func open(h: Hud, tab := "char") -> void:
 		b.button_pressed = t[0] == tab
 		b.focus_mode = Control.FOCUS_NONE
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(210, 46)
+		b.custom_minimum_size = Vector2(210, 42)
 		b.add_theme_font_size_override("font_size", 18)
 		var tid: String = t[0]
 		b.pressed.connect(func(): open(h, tid))
@@ -225,6 +225,10 @@ static func open(h: Hud, tab := "char") -> void:
 	match tab:
 		"char":
 			_char(h, c)
+		"court":
+			_court(h, c)
+		"holds":
+			_holds(h, c)
 		"paths":
 			_paths(h, c)
 		"peaks":
@@ -291,6 +295,167 @@ static func _char(h: Hud, c: VBoxContainer) -> void:
 	lbl(ov, "Найближча амбіція: %s %s (рівень %d) — %d%%. Гра нескінченна: меч, монета, слово, тінь, гільдія, острів — усе одразу або що завгодно." % [Paths.PEAKS[best].icon, Paths.PEAKS[best].name, Paths.amb_tier(best) + 1, int(bv * 100)], 15, MINT)
 	if Island.owned():
 		lbl(ov, "🏝️ Острів «%s»: поселень %d%s." % [Island.name_of(), Island.towns(h.world.wd).size(), " · 👑 Острівне королівство" if bool(Island.st().get("king", false)) else ""], 15, SKY)
+
+
+static func _skills_text(c: Dictionary) -> String:
+	var bits: Array = []
+	for k in Court.SK:
+		bits.append("%s%d" % [Paths.SKILLS[k].icon, Court.skill(c, k)])
+	return " ".join(PackedStringArray(bits))
+
+
+static func _role_text(c: Dictionary) -> String:
+	var r := str(c.get("role", ""))
+	if r.begins_with("office:"):
+		return "%s %s" % [Orgs.OFFICES[r.substr(7)].icon, Orgs.OFFICES[r.substr(7)].name]
+	if r.begins_with("general:"):
+		return "⚑ генерал загону"
+	if r.begins_with("tutor:"):
+		return "📚 наставник(ця) %s" % r.substr(6)
+	return "без посади"
+
+
+static func _court(h: Hud, c: VBoxContainer) -> void:
+	Court.sync_family()
+	var s := Court.st()
+	var fam := Family.st()
+	lbl(c, "👑 Двір і династія. Придворні мають навички й риси — признач їх на посади, генералами загонів чи наставниками дітей. Діти вчаться: обери фокус і наставника — у %d років отримають освіту 1–4★." % Family.HEIR_AGE, 15, SAKURA.lightened(0.3))
+	var dv := card(c, SAKURA.darkened(0.2))
+	head(dv, "🌳 Династія «%s»" % str(Game.state.get("hero_name", "Героя")).get_slice(" ", 0), SAKURA.lightened(0.2))
+	lbl(dv, "Подружжя: %s · дітей: %d" % [str(fam.spouse.name) if not fam.spouse.is_empty() else "немає (шлюб — у вікні Родина, F)", fam.kids.size()], 15)
+	for k in fam.kids:
+		var age := Family.age(k)
+		var kr := row(dv)
+		if age >= Family.HEIR_AGE:
+			lbl(kr, "%s %s, %d р. — дорослий(а), при дворі %s" % ["👧" if k.female else "👦", k.name, age, k.talent[0]], 15).custom_minimum_size.x = 900
+			continue
+		if age < 4:
+			lbl(kr, "👶 %s, %d р. — ще мале, вчитися зарано" % [k.name, age], 15, Color(1, 1, 1, 0.65))
+			continue
+		var e := Court.edu(k)
+		var tut := Court.by_id(int(e.tutor))
+		lbl(kr, "%s %s, %d р. · фокус %s %s · наставник: %s · освіта зараз %s" % ["👧" if k.female else "👦", k.name, age, Paths.SKILLS[e.focus].icon, Paths.SKILLS[e.focus].name,
+			tut.name if not tut.is_empty() else "нема", "★".repeat(Court.edu_stars(k))], 15).custom_minimum_size.x = 900
+		var fr := row(dv)
+		var kk: Dictionary = k
+		for sk in Court.SK:
+			var ss: String = sk
+			var b := btn(fr, "%s %s" % [Paths.SKILLS[sk].icon, Paths.SKILLS[sk].name], func():
+				Court.set_focus(kk, ss)
+				open(h, "court"), false, 13)
+			b.toggle_mode = true
+			b.button_pressed = str(e.focus) == sk
+		for cc in s.list:
+			if str(cc.get("fam", "")) == "kid:" + str(k.name):
+				continue
+			var cid := int(cc.id)
+			btn(fr, "📚 %s (%s%d)" % [cc.name, Paths.SKILLS[e.focus].icon, Court.skill(cc, e.focus)], func():
+				Court.set_tutor(kk, cid)
+				open(h, "court"), int(e.tutor) == cid, 13)
+	var pv := card(c)
+	head(pv, "🎭 Придворні (%d/%d)" % [s.list.size(), Court.court_cap()])
+	if s.list.is_empty():
+		lbl(pv, "Двір порожній. Запроси гостей нижче.", 15, Color(1, 1, 1, 0.6))
+	for cc in s.list:
+		var cid := int(cc.id)
+		var tr: Array = cc.traits.map(func(t): return Court.TRAITS[t].name)
+		lbl(pv, "%s %s, %d р. (%s) · %s · %s · %s%s" % ["👩" if cc.female else "👨", cc.name, int(cc.age), cc.from, _skills_text(cc), ", ".join(PackedStringArray(tr)), _role_text(cc),
+			(" · освіта %s %s" % [Court.EDU[cc.edu[0]][int(cc.edu[1])], "★".repeat(int(cc.edu[1]) + 1)]) if cc.has("edu") else ""], 15, GOLD if str(cc.role) != "" else Color.WHITE)
+		var r := row(pv)
+		for ok in Orgs.open_offices():
+			var oo: String = ok
+			btn(r, "%s %s" % [Orgs.OFFICES[ok].icon, Orgs.OFFICES[ok].name], func():
+				if not h._err(Court.appoint(cid, oo)):
+					h.toast("📜 %s — тепер %s." % [Court.by_id(cid).name, Orgs.OFFICES[oo].name], GOLD)
+					open(h, "court"), str(cc.role) == "office:" + ok, 13)
+		for b in Domain.st().bands:
+			var bb: Dictionary = b
+			btn(r, "⚑ Генерал «%s»" % b.name, func():
+				if not h._err(Court.make_general(cid, bb)):
+					h.toast("⚑ %s очолив(ла) «%s»: +%d%% сили." % [Court.by_id(cid).name, bb.name, int(Court.general_bonus(bb) * 100)], GOLD)
+					open(h, "court"), str(cc.role) == "general:%d" % int(b.id), 13)
+		if str(cc.role) != "":
+			btn(r, "Зняти з посади", func():
+				Court.unassign(Court.by_id(cid))
+				open(h, "court"), false, 13)
+		if str(cc.get("fam", "")) == "":
+			btn(r, "🚪 Відпустити", func():
+				Court.dismiss(cid)
+				open(h, "court"), false, 13)
+	var gv := card(c, MINT.darkened(0.3))
+	head(gv, "🚪 Гості біля брами (оновлюються раз на 10 днів)", MINT)
+	var gs := Court.guests()
+	if gs.is_empty():
+		lbl(gv, "Сьогодні ніхто не прийшов. Навіть бард.", 15, Color(1, 1, 1, 0.6))
+	for i in gs.size():
+		var g: Dictionary = gs[i]
+		var tr2: Array = g.traits.map(func(t): return Court.TRAITS[t].name)
+		var r2 := row(gv)
+		lbl(r2, "%s %s, %d р. — %s · %s · %s" % ["👩" if g.female else "👨", g.name, int(g.age), g.from, _skills_text(g), ", ".join(PackedStringArray(tr2))], 15).custom_minimum_size.x = 900
+		var ii: int = i
+		btn(r2, "Запросити (%d💰)" % (100 + 30 * Court.st().list.size()), func():
+			if not h._err(Court.invite(ii)):
+				open(h, "court"), false, 14)
+
+
+static func _holds(h: Hud, c: VBoxContainer) -> void:
+	var wd: WorldData = h.world.wd
+	var s := Holdings.st()
+	lbl(c, "🏴 Захоплені шахти й підземелля дають руду, золото й спорядження, що його виносять авантюристи. Захопити можна зачищене підземелля (вікно підземелля на мапі). Своя гільдія приймає контракти.", 15, SKY)
+	var hv := card(c)
+	head(hv, "🏴 Твої шахти й підземелля (%d)" % s.list.size())
+	if s.list.is_empty():
+		lbl(hv, "Поки нічого. Зачисти підземелля — сам(а) або контрактом гільдії «⚔️ Зачистити підземелля» — і захопи його.", 15, Color(1, 1, 1, 0.6))
+	for hd in s.list:
+		var d: Dictionary = wd.dungeons[int(hd.id)]
+		var r := row(hv)
+		lbl(r, "%s %s · рів. %d · охорона %d · %s · дохід %d 💰%s" % ["⛏️" if Holdings.is_mine(d) else "🕳️", d.name, int(hd.lvl), int(hd.guards),
+			("видобуто руди %d" % int(hd.mined)) if Holdings.is_mine(d) else "авантюристи нишпорять", int(hd.earned), " · ⚠️ монстри повернулись!" if int(hd.lost_day) >= 0 else ""], 15, Color.WHITE if int(hd.lost_day) < 0 else SAKURA).custom_minimum_size.x = 900
+		var hh: Dictionary = hd
+		btn(r, "⬆️ Рівень (%d💰)" % (600 * int(hd.lvl)), func():
+			if not h._err(Holdings.upgrade(hh)):
+				open(h, "holds"), int(hd.lvl) >= 5, 14)
+	var lv := card(c, GOLD.darkened(0.4))
+	head(lv, "🎁 Знахідки авантюристів (%d/30)" % s.loot.size())
+	var lr := row(lv)
+	var au := btn(lr, "Автопродаж у місті: %s" % ("так" if bool(s.auto_sell) else "ні"), func():
+		s.auto_sell = not bool(s.auto_sell)
+		open(h, "holds"), false, 14)
+	au.toggle_mode = true
+	au.button_pressed = bool(s.auto_sell)
+	btn(lr, "💰 Продати все", func():
+		h.toast("Продано знахідок на %d 💰." % Holdings.sell_loot(), GOLD)
+		open(h, "holds"), s.loot.is_empty(), 14)
+	var p := Player.ensure(Game.state)
+	for i in s.loot.size():
+		var it: Dictionary = s.loot[i]
+		var r2 := row(lv)
+		lbl(r2, "%s (рів. %d) · %d 💰" % [str(it.get("name", "річ")), int(it.get("lvl", 1)), int(int(it.get("price", 50)) * 0.6)], 14).custom_minimum_size.x = 700
+		var ii: int = i
+		btn(r2, "🎒 У сумку", func():
+			if Player.give_item(p, s.loot[ii]):
+				s.loot.remove_at(ii)
+			else:
+				h._err("Сумка повна.")
+			open(h, "holds"), false, 13)
+	var gv := card(c, MINT.darkened(0.3))
+	var G := Orgs.guild("adv")
+	head(gv, "📋 Твоя гільдія авантюристів", MINT)
+	if G.is_empty():
+		lbl(gv, "Гільдії ще немає: збудуй «Гільдію авантюристів» у поселенні (Контора, потрібен титул барона). Вступити до гільдії міста й брати її квести можна, як і раніше, у будь-якому місті.", 15, Color(1, 1, 1, 0.65))
+	else:
+		lbl(gv, "%s · членів %d · репутація %d · сила %.0f · контрактів %d/%d. Видавай завдання — авантюристи виконують їх самі, з шансом успіху від сили гільдії." % [G.name, int(G.members), int(G.rep), Holdings.guild_power(), s.contracts.size(), 2 + Orgs.guild_lvl("adv")], 15)
+		for ct in s.contracts:
+			lbl(gv, "⏳ %s %s — до дня %d" % [Holdings.CONTRACTS[ct.kind].icon, Holdings.CONTRACTS[ct.kind].name, int(ct.due)], 14, GOLD)
+		var r3 := row(gv)
+		for k in Holdings.CONTRACTS:
+			var C: Dictionary = Holdings.CONTRACTS[k]
+			var kk: String = k
+			var b := btn(r3, "%s %s (%d💰, %d дн.)" % [C.icon, C.name, int(C.cost), int(C.days)], func():
+				if not h._err(Holdings.issue(kk)):
+					h.toast("📋 Контракт вивішено на дошці гільдії!", MINT)
+					open(h, "holds"), false, 13)
+			b.tooltip_text = C.desc
 
 
 static func _paths(h: Hud, c: VBoxContainer) -> void:

@@ -165,3 +165,46 @@ static func attack(p: Dictionary, pol: Politics, a: Dictionary, rng: RandomNumbe
 		p.hp = maxf(1.0, float(p.hp) * 0.5)
 		pol.log_event(day, "😵 %s атакував(ла) «%s» і ледве втік(ла). Барди вже складають сумну пісню." % [who, str(a.name)], "battle", [int(a.realm)])
 	return {"win": win, "killed": killed, "lost": lost, "gold": gold, "fame": fame, "destroyed": destroyed}
+
+
+## v0.37: підсумок покрокового бою (Tactics) — втрати своїх загонів, ворожої армії, нагороди як у звичайній атаці.
+static func resolve_tactical(p: Dictionary, pol: Politics, a: Dictionary, res: Dictionary) -> Dictionary:
+	for u in res.units:
+		if int(u.side) != 0 or u.type == "hero":
+			continue
+		if str(u.src) == "army":
+			st().troops[u.type] = int(u.n)
+			if int(u.n) <= 0:
+				st().troops.erase(u.type)
+		elif str(u.src).begins_with("band:"):
+			for b in Domain.st().bands:
+				if "band:%d" % int(b.id) == str(u.src):
+					b.troops[u.type] = int(u.n)
+	var before := float(a.size)
+	var frac := clampf(float(res.killed_frac), 0.0, 1.0)
+	var killed := int(before * frac * (1.0 if bool(res.win) else 0.6))
+	a.size = roundf(before - killed)
+	var destroyed := bool(res.win) and float(a.size) < before * 0.35
+	var gold := 0
+	var fame := 0
+	var day := int(pol.P.day)
+	var who: String = Game.state.get("hero_name", "Герой")
+	if destroyed or float(a.size) < 150.0:
+		if not pol.is_demon(int(a.realm)):
+			pol.st(int(a.realm)).manpower += float(a.size)
+		pol.P.armies.erase(a)
+		destroyed = true
+	if bool(res.win):
+		st().wins = int(st().wins) + 1
+		Paths.on_victory()
+		Paths.gain("war", 40)
+		Domain.add_merit(4 + (5 if destroyed else 0))
+		gold = int(killed * (0.7 if pol.is_demon(int(a.realm)) else 0.5) * (1.0 + Origin.mul(p, "gold")))
+		fame = 6 + killed / 50
+		p.gold = int(p.gold) + gold
+		Guild.state().points = int(Guild.state().points) + fame
+		pol.log_event(day, "🗡️ %s у покроковій битві розбив(ла) «%s»: %s ворогів полягло%s." % [who, str(a.name), Politics.fmt(killed), " — армію знищено!" if destroyed else ""], "battle", [int(a.realm)])
+	elif not bool(res.fled):
+		st().losses = int(st().losses) + 1
+		p.hp = maxf(1.0, float(p.hp) * 0.5)
+	return {"win": bool(res.win), "killed": killed, "lost": int(res.lost), "gold": gold, "fame": fame, "destroyed": destroyed}
