@@ -6,12 +6,14 @@ class_name Ventures
 extends RefCounted
 
 const SHOPS := {
-	"brewery": {"name": "Пивоварня", "icon": "🍺", "cost": 1500},
-	"weaver": {"name": "Ткацька", "icon": "🧵", "cost": 2000},
-	"oil": {"name": "Олійня", "icon": "🫒", "cost": 1800},
-	"salt": {"name": "Солеварня", "icon": "🧂", "cost": 2200},
-	"smithy": {"name": "Збройня", "icon": "⚒️", "cost": 2600},
-	"potion": {"name": "Зіллєварня", "icon": "⚗️", "cost": 3000},
+	"brewery": {"name": "Пивоварня", "icon": "🍺", "cost": 1500, "good": "beer"},
+	"weaver": {"name": "Ткацька", "icon": "🧵", "cost": 2000, "good": "cloth"},
+	"oil": {"name": "Виноробня", "icon": "🍷", "cost": 1800, "good": "wine"},
+	"salt": {"name": "Солеварня", "icon": "🧂", "cost": 2200, "good": "salt"},
+	"smithy": {"name": "Збройня", "icon": "⚒️", "cost": 2600, "good": "weapons"},
+	"potion": {"name": "Зіллєварня", "icon": "⚗️", "cost": 3000, "good": "potions"},
+	"furrier": {"name": "Хутрова майстерня", "icon": "🦊", "cost": 2400, "good": "furs"},
+	"spicer": {"name": "Пряна крамниця", "icon": "🌶️", "cost": 3400, "good": "spice"},
 }
 
 const SCHEMES := {
@@ -290,6 +292,9 @@ static func shop_income(pol: Politics, sh: Dictionary) -> int:
 	var base := float(SHOPS[sh.kind].cost) * 0.012 * int(sh.lvl)
 	base *= 0.6 + int(b.dev) * 0.1
 	base *= clampf(float(S.get("stability", 60)) / 60.0, 0.4, 1.3)
+	# жива економіка: дорожчий товар у місті — більший дохід майстерні; її товар додається на ринок
+	var g: String = SHOPS[sh.kind].good
+	base *= clampf(float(Economy.price(pol.wd, b, g)) / float(Economy.GOODS[g].base), 0.4, 2.5)
 	return int(base * (1.0 + Paths.bonus("trade_income")))
 
 

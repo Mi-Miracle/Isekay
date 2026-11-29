@@ -51,6 +51,7 @@ func _ready() -> void:
 	_root.theme = Game.theme
 	add_child(_root)
 	_build_hud()
+	_build_actionbar()
 	_build_loading()
 
 
@@ -2635,6 +2636,10 @@ func open_harbor(b: Dictionary) -> void:
 			_small_btn(ry, "⚓ Верф: купити власний корабель — %d 💰 (плавання без квитків)" % Travel.SHIP_COST, func(): open_shipyard(b), int(p.gold) < Travel.SHIP_COST)
 		else:
 			_small_btn(ry, "⚓ Верф: «%s» (корпус %d · гармати %d · вітрила %d)" % [S.name, int(S.hull), int(S.cannons), int(S.sails)], func(): open_shipyard(b))
+		if Island.owned():
+			var fi := Island.fare_from(b)
+			_small_btn(_row(v), "🏝️ На свій острів «%s» — %.1f дн. · %s" % [Island.name_of(), Island.days_from(b), "свій корабель" if fi == 0 else "%d 💰" % fi], func():
+				_err(world.sail_island(b)), int(p.gold) < fi)
 		var routes := Travel.routes(wd, b)
 		if routes.is_empty():
 			_info(v, "Жодного іншого порту в Дивосвіті. Підозріло.", 16, Color("#ffb3b3"))
@@ -3200,6 +3205,9 @@ func open_land_bld(b: Dictionary, key: String) -> void:
 					var msg := Estate.invite_settlers(w)
 					toast(msg, Color("#a8f0c0") if msg.begins_with("Глашатаї") else Color("#ffb3b3"), 5.0)
 					open_land_bld(b, key))
+		"fishery":
+			if Island.on_island(world.wd, Vector2i(int(L.x), int(L.y))):
+				_island_block(v, L)
 		"barracks", "walls":
 			_info(v, "🛡️ Гарнізон %d / можна набрати %d (з населення %d)" % [int(L.garrison), Domain.levy_cap(L), int(L.pop)], 16)
 		"guild_adv", "guild_thief", "guild_trade":
@@ -3262,6 +3270,8 @@ func open_town_panel(t: Dictionary) -> void:
 				toast(msg, Color("#a8f0c0") if msg.begins_with("Глашатаї рознесли") else Color("#ffb3b3"), 5.0)
 				open_town_panel(t))
 		_small_btn(r, "🗄️ Будівництво", func(): open_office({}, "land"))
+	if bool(t.get("island", false)) or Island.on_island(world.wd, Vector2i(int(t.x), int(t.y))):
+		_island_block(v, t)
 	var r2 := _row(v)
 	_small_btn(r2, "🗺️ Мапа володінь", func(): open_domain_map())
 	_small_btn(r2, "⬅️ Усі володіння", func(): open_domain("towns"))
@@ -4971,3 +4981,84 @@ func open_throne(tab := "char") -> void:
 ## Подія з вибором (сюжетна чи випадкова).
 func open_path_event(id: String) -> void:
 	ThroneUI.open_event(self, id)
+
+
+
+## v0.36: острів — відплисти до гаваней материка, проголосити Острівне королівство.
+func _island_block(v: VBoxContainer, t: Dictionary) -> void:
+	var st := Island.st()
+	_info(v, "🏝️ «%s» — %s. Поселень на острові %d/%d (окремо від ліміту титулу)." % [Island.name_of(), "👑 Острівне королівство" if bool(st.get("king", false)) else "твій острів",
+		Island.towns(world.wd).size(), Island.EXTRA_TOWNS], 16, Color("#9ad8ff"))
+	if not bool(st.get("king", false)):
+		var parts: Array = Island.kingdom_needs(world.wd).map(func(n): return "%s %d/%d" % [n[2], int(n[0]), int(n[1])])
+		var r := _row(v)
+		_small_btn(r, "👑 Проголосити Острівне королівство (%s)" % ", ".join(PackedStringArray(parts)), func():
+			if not _err(Island.proclaim(world.wd)):
+				toast("👑 Острівне королівство «%s» проголошено! Ти — король(ева) хвиль." % Island.name_of(), Game.C_GOLD, 7.0)
+				open_town_panel(t))
+	var land := Island.landing(world.wd)
+	var hs: Array = Travel.harbors(world.wd)
+	hs.sort_custom(func(a, b): return Vector2(int(a.x) - land.x, int(a.y) - land.y).length() < Vector2(int(b.x) - land.x, int(b.y) - land.y).length())
+	var r2 := _row(v)
+	for h in hs.slice(0, 4):
+		var hh: Dictionary = h
+		_small_btn(r2, "⛵ До %s" % h.name, func(): _err(world.sail_from_island(hh)))
+
+
+
+## v0.36: панель швидких дій угорі по центру — найважливіші вікна одним кліком (як у стратегіях).
+var _actionbar: PanelContainer
+
+
+func _build_actionbar() -> void:
+	_actionbar = PanelContainer.new()
+	_actionbar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_actionbar.position = Vector2(-300, 12)
+	_actionbar.custom_minimum_size = Vector2(600, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#1f1838", 0.86)
+	sb.border_color = Color("#ff9ecf", 0.7)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(18)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	_actionbar.add_theme_stylebox_override("panel", sb)
+	_actionbar.theme = ThroneUI.theme()
+	_root.add_child(_actionbar)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 6)
+	_actionbar.add_child(h)
+	for a in [["👑", "P", "Престол: шляхи, дипломатія, інтриги, війна, амбіції"], ["⚖️", "Y", "Торгівля: ринок, ціни, каравани, майстерні"], ["🏰", "L", "Володіння"],
+			["🗺️", "M", "Мапа світу"], ["📜", "Q", "Квести й сюжет"], ["🎒", "I", "Герой і спорядження"], ["📖", "J", "Хроніка світу"]]:
+		var b := Button.new()
+		b.text = "%s %s" % [a[0], a[1]]
+		b.tooltip_text = "%s (%s)" % [a[2], a[1]]
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 16)
+		var key: String = a[1]
+		b.pressed.connect(func(): _quick(key))
+		h.add_child(b)
+
+
+func _quick(key: String) -> void:
+	if is_modal():
+		close_overlay()
+	match key:
+		"P":
+			open_throne()
+		"Y":
+			ThroneUI.sel_trade = "market"
+			open_throne("trade")
+		"L":
+			open_land({})
+		"M":
+			open_world_map()
+		"Q":
+			open_quests()
+		"I":
+			open_inventory()
+		"J":
+			open_chronicle()

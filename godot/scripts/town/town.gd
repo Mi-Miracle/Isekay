@@ -756,6 +756,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				world.hud.open_chronicle()
 			KEY_K:
 				world.hud.open_kingdoms()
+			KEY_P:
+				world.hud.open_throne()
+			KEY_Y:
+				world.hud._quick("Y")
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var tgt := get_global_mouse_position()

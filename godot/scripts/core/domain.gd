@@ -461,7 +461,8 @@ static func cap_towns() -> int:
 static func found(wd: WorldData, near: Vector2i, free := false, from_city := false) -> String:
 	var d := st()
 	var p := Player.ensure(Game.state)
-	if d.towns.size() >= cap_towns():
+	var isle := Island.owned() and Island.on_island(wd, near) and Island.towns(wd).size() < Island.EXTRA_TOWNS
+	if d.towns.size() >= cap_towns() and not isle and not (free and Island.on_island(wd, near)):
 		return "Титул «%s» дозволяє лише %d поселень. Здобудь вищий титул заслугами!" % [title_name(), cap_towns()]
 	var cost: int = FOUND_COST[mini(d.towns.size(), FOUND_COST.size() - 1)] if not d.towns.is_empty() else int(Estate.LAND_TIERS[0].cost)
 	if not free and int(p.gold) < cost:

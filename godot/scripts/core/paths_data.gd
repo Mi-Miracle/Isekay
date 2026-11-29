@@ -75,6 +75,8 @@ const STORY := {
 }
 
 const RANDOM := [
+	{"id": "r_island", "title": "Острів у тумані", "art": "🏝️🃏", "text": "У портовій таверні старий капітан Борщ Солоний ставить на кін пожовклу карту: «Острів! Мій! Ну… майже. Там лише одне село рибалок і дуже нахабні чайки». Він програє тобі в карти — тричі поспіль — і плаче в бороду: «Бери. Тільки назви його гарно».",
+		"opts": [{"t": "Забрати дарчу й стати володарем острова", "fx": {"island": 1, "prestige": 20}}, {"t": "Відмовитись: «Капітане, я не граю на чужі мрії»", "fx": {"renown": 15, "xp_diplo": 30}}], "once": true},
 	{"id": "r_toast", "title": "Запізнююсь!", "art": "🍞💨", "text": "З-за рогу вилітає дівчина з тостом у зубах і врізається в тебе. «Ой! Вибач! Я запізнююсь на вступний іспит!» Здається, десь заграла романтична музика.",
 		"opts": [{"t": "Допомогти зібрати книжки", "fx": {"renown": 5, "happy": 2}}, {"t": "«Дивись, куди біжиш»", "fx": {"xp_intrigue": 15}}]},
 	{"id": "r_beach", "title": "Пляжний епізод", "art": "🏖️🍉", "text": "Двір наполягає: кожному героєві потрібен пляжний епізод. Кавуни, волейбол і чийсь стратегічно загублений капелюх.",
@@ -127,7 +129,7 @@ static func next_story(s: Dictionary) -> Dictionary:
 
 
 static func random_event(s: Dictionary) -> Dictionary:
-	var pool := RANDOM.filter(func(e): return int(s.seen.get(e.id, -999)) < int(s.ev_day) - 60)
+	var pool := RANDOM.filter(func(e): return int(s.seen.get(e.id, -999)) < int(s.ev_day) - 60 and not (e.get("once", false) and s.seen.has(e.id)))
 	if pool.is_empty():
 		return {}
 	return pool[randi() % pool.size()].duplicate(true)

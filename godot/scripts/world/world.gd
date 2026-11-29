@@ -87,6 +87,7 @@ func _on_generated(data: WorldData) -> void:
 	_thread.wait_to_finish()
 	wd = data
 	Great.apply(wd)
+	Island.apply(wd)
 	Game.world = wd
 	Domain.migrate(wd)
 	pol = Politics.new(wd)
@@ -668,6 +669,8 @@ func _tick_days() -> void:
 			Paths.gain("trade", 30)
 		for pm in Paths.daily(pol):
 			hud.toast(pm, Color("#e8d0ff"), 6.0)
+		for em in Economy.daily(pol):
+			hud.toast(em, Color("#ffe6a8"), 5.0)
 		_event_check()
 		if Saga.hunters_due(int(Game.state.day_ticked)) and not Game.selftest:
 			var hr := Roamers.send_hunters(wd, hero_cell(), int(Player.ensure(Game.state).lvl))
@@ -1567,6 +1570,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud.open_family()
 			KEY_P:
 				hud.open_throne()
+			KEY_Y:
+				hud._quick("Y")
 			KEY_F10, KEY_QUOTELEFT:
 				hud.open_cheats()
 			KEY_EQUAL, KEY_KP_ADD:
@@ -1580,6 +1585,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v36":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v36(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v35":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v35(tree, Player.ensure(Game.state))
@@ -1913,6 +1923,7 @@ func _selftest() -> void:
 	await _selftest_v32(tree, pl2)
 	await _selftest_v34(tree, pl2)
 	await _selftest_v35(tree, pl2)
+	await _selftest_v36(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -3321,3 +3332,154 @@ func _selftest_v35(tree: SceneTree, pl: Dictionary) -> void:
 		Selftest.shot(self, "35b_" + tab)
 	hud.close_overlay()
 	Selftest.step("v35_ui", true, "Престол: 9 розділів")
+
+
+## v0.36: плавання на власний острів (з гавані) і назад (з острова до найближчих гаваней).
+func sail_island(from: Dictionary) -> String:
+	if not Island.owned():
+		return "Острова в тебе ще немає."
+	var p := Player.ensure(Game.state)
+	var fare := Island.fare_from(from)
+	if int(p.gold) < fare:
+		return "Квиток на острів — %d 💰." % fare
+	p.gold = int(p.gold) - fare
+	var days := Island.days_from(from)
+	Game.state.minutes = float(Game.state.minutes) + days * 1440.0
+	_land_at(Vector2(Island.landing(wd)) + Vector2(0.5, 1.6))
+	hud.banner("🏝️ %s" % Island.name_of(), "Пливли %.1f дн.%s. Чайки вже чекають на пристані." % [days, " за %d 💰" % fare if fare > 0 else " власним кораблем"])
+	return ""
+
+
+func sail_from_island(to: Dictionary) -> String:
+	var p := Player.ensure(Game.state)
+	var land := Island.landing(wd)
+	var fare := 0 if Travel.has_ship() else int(Travel.fare(Vector2(int(to.x) - land.x, int(to.y) - land.y).length(), true))
+	if int(p.gold) < fare:
+		return "Рибалки довезуть за %d 💰." % fare
+	p.gold = int(p.gold) - fare
+	var days := Travel.voyage_days(Vector2(int(to.x) - land.x, int(to.y) - land.y).length())
+	Game.state.minutes = float(Game.state.minutes) + days * 1440.0
+	_land_at(Vector2(int(to.x) + 0.5, int(to.y) + 2.6))
+	hud.banner("⛵ %s" % to.name, "Пливли з острова %.1f дн." % days)
+	return ""
+
+
+func _land_at(start: Vector2) -> void:
+	_path.clear()
+	if town != null:
+		town.leave()
+	hud.close_overlay()
+	if not wd.walkable(Vector2i(start)):
+		var base := start
+		for d in [Vector2(0, -1.0), Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(-1, 1), Vector2(0, -2), Vector2(2, 0), Vector2(-2, 0)]:
+			if wd.walkable(Vector2i(base + d)):
+				start = base + d
+				break
+	hero.position = start * CELL
+	cam.position = hero.position
+	cam.reset_smoothing()
+	_last_cell = Vector2i(-1, -1)
+	_reveal(true)
+	_update_location(true)
+	_tick_days()
+	hud.set_clock(Game.time_text(Game.state.minutes))
+	hud.set_player(Player.short(Player.ensure(Game.state)))
+	Audio.sfx("sail")
+
+
+
+## v0.36: острів через подію → село, плавання, нові поселення й Острівне королівство; жива економіка (ціни, торгівля,
+## каравани), нескінченні амбіції, панель швидких дій і нова торгова вкладка Престолу.
+func _selftest_v36(tree: SceneTree, pl: Dictionary) -> void:
+	Ventures.bind(pol)
+	pl.gold = int(pl.gold) + 60000
+	Selftest.shot(self, "36a_actionbar")
+	# острів
+	var isle_ok := Island.cx >= 0 and Island.on_island(wd, Vector2i(Island.cx, Island.cy))
+	Paths.st().pending.append("r_island")
+	var res := PathsData.choose("r_island", 0)
+	var own_ok := Island.owned() and Island.towns(wd).size() == 1
+	var hb: Dictionary = Travel.harbors(wd)[0]
+	var se := sail_island(hb)
+	await tree.create_timer(0.6).timeout
+	var on_ok := Island.on_island(wd, Vector2i(hero_cell()))
+	_zoom_target = 1.4
+	await tree.create_timer(0.8).timeout
+	Selftest.shot(self, "36b_island_map")
+	var lc := Island.landing(wd)
+	var e2 := ""
+	for off in [Vector2i(4, 2), Vector2i(-4, 2), Vector2i(3, -3), Vector2i(-3, -3), Vector2i(5, 0), Vector2i(-5, 0)]:
+		if Island.towns(wd).size() >= 3:
+			break
+		var n0 := Island.towns(wd).size()
+		e2 = Domain.found(wd, lc + off, true)
+		if Island.towns(wd).size() == n0:
+			continue
+	for t in Island.towns(wd):
+		t.pop = 60
+	var pk := Island.proclaim(wd)
+	var king_ok: bool = pk == "" and bool(Island.st().get("king", false)) and int(Domain.st().title) >= 3
+	var t0: Dictionary = Island.towns(wd)[0]
+	enter_own(t0)
+	await tree.create_timer(0.8).timeout
+	Selftest.shot(town if town != null else self, "36c_island_village")
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+		visible = true
+		_lab_cl.visible = true
+		set_process(true)
+		hud.set_town_mode(false)
+		cam.make_current()
+	hud.open_town_panel(t0)
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "36d_island_panel")
+	hud.close_overlay()
+	var back := sail_from_island(hb)
+	await tree.create_timer(0.3).timeout
+	# економіка
+	for i in 4:
+		Economy.daily(pol)
+	var mk: Dictionary = {}
+	var gk := ""
+	for b0 in Economy.markets(wd).filter(func(b): return b.type in ["city", "capital", "town"]):
+		for g in Economy.GOODS:
+			if int(Economy.market(wd, b0)[g]) >= 20:
+				mk = b0
+				gk = g
+				break
+		if gk != "":
+			break
+	var p0 := Economy.price(wd, mk, gk)
+	var eb := Economy.buy(wd, mk, gk, 10)
+	var p1 := Economy.price(wd, mk, gk)
+	var got := Economy.sell(wd, mk, gk, 10)
+	var econ_ok: bool = p0 > 0 and eb == "" and got > 0 and Economy.st().m.size() > 50
+	var cb := Economy.buy_caravan(wd, mk)
+	var cv: Dictionary = Economy.st().cvs[0] if not Economy.st().cvs.is_empty() else {}
+	Economy.caravans_day(pol)
+	var started: bool = not cv.is_empty() and int(cv.to) >= 0
+	if started:
+		cv.eta = int(pol.P.day)
+		Economy.caravans_day(pol)
+	var cv_ok: bool = cb == "" and (not started or int(cv.trips) >= 1 or not Economy.st().cvs.has(cv))
+	# амбіції — нескінченні рівні
+	var t_before := Paths.amb_tier("islander")
+	Paths._check_awards()
+	var amb_ok: bool = Paths.amb_tier("islander") > t_before or Paths.peak_value("islander") > 0.5
+	Selftest.step("v36_island_economy", isle_ok and own_ok and se == "" and on_ok and king_ok and back == "" and econ_ok and cv_ok and amb_ok,
+		"острів (%d,%d) %s · подія «%s» · пливли «%s» · на острові %s · поселень %d («%s») · королівство «%s» %s · назад «%s» · ціна %d→%d, купівля «%s», продаж %d · караван «%s» рейс %s · амбіція %d→%d" % [
+		Island.cx, Island.cy, isle_ok, res, se, on_ok, Island.towns(wd).size(), e2, pk, king_ok, back, p0, p1, eb, got, cb, started, t_before, Paths.amb_tier("islander")])
+	for tab in ["market", "prices", "caravans", "shops"]:
+		ThroneUI.sel_trade = tab
+		hud.open_throne("trade")
+		await tree.create_timer(0.45).timeout
+		Selftest.shot(self, "36e_trade_" + tab)
+	hud.open_throne("peaks")
+	await tree.create_timer(0.45).timeout
+	Selftest.shot(self, "36f_ambitions")
+	hud.open_throne("char")
+	await tree.create_timer(0.45).timeout
+	Selftest.shot(self, "36g_char")
+	hud.close_overlay()

@@ -193,6 +193,17 @@ func _draw() -> void:
 		draw_circle(p + Vector2(u * 1.1, -u * 0.5), u * 0.45, Color("#c8955a"))
 		if z >= 1.0:
 			labels.append([p + Vector2(0, u * 1.4), "🐫 караван", 12, Game.C_GOLD, false])
+	# v0.36: власні каравани героя
+	for cv in Economy.st().cvs:
+		var p2 := Economy.cv_pos(world.wd, cv, day_f) * cell
+		if not vr.has_point(p2):
+			continue
+		var u2 := cell * 0.5 * k
+		draw_circle(p2, u2 * 1.4, Color(1, 0.6, 0.85, 0.35))
+		draw_rect(Rect2(p2 - Vector2(u2, u2 * 0.5), Vector2(u2 * 2.0, u2)), Color("#d77aa8"))
+		draw_circle(p2 + Vector2(u2 * 1.1, -u2 * 0.5), u2 * 0.45, Color("#d77aa8"))
+		if z >= 1.0:
+			labels.append([p2 + Vector2(0, u2 * 1.4), "🐪 " + str(cv.name), 12, Color("#ffb3d9"), false])
 	world.markers.label_layer.queue_redraw()
 
 

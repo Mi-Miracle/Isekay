@@ -1,16 +1,57 @@
 ## v0.35 — «Престол» (P): велике вікно стратегії в дусі Crusader Kings III / Total War / Bannerlord.
 ## Угорі — герб, ім'я, титул і ресурси; ліворуч — розділи; праворуч — картки. Розділи: Персонаж, Шляхи (дерева перків),
-## Вершини (способи пройти гру), Дипломатія, Інтриги, Торгівля, Війна, Нагороди, Сюжети. Також — вікно події з вибором.
+## Амбіції (нескінченні орієнтири), Дипломатія, Інтриги, Торгівля, Війна, Нагороди, Сюжети. Також — вікно події з вибором.
 class_name ThroneUI
 extends RefCounted
 
-const TABS := [["char", "👤 Персонаж"], ["paths", "🧭 Шляхи"], ["peaks", "🏔️ Вершини"], ["diplo", "🕊️ Дипломатія"], ["intrigue", "🗡️ Інтриги"],
+const TABS := [["char", "👤 Персонаж"], ["paths", "🧭 Шляхи"], ["peaks", "🌟 Амбіції"], ["diplo", "🕊️ Дипломатія"], ["intrigue", "🗡️ Інтриги"],
 	["trade", "💰 Торгівля"], ["war", "⚔️ Війна"], ["awards", "🎖️ Нагороди"], ["story", "📖 Сюжети"]]
 
-const BG := Color("#140e1c")
-const CARD := Color("#211830")
-const LINE := Color("#6a4f2a")
-const GOLD := Color("#ffd36e")
+# аніме-палітра: глибокий індиго, сакура, лаванда, м'ята, небо, вершки
+const BG := Color("#1f1838")
+const CARD := Color("#2b2350")
+const LINE := Color("#6b5aa8")
+const GOLD := Color("#ffd98a")
+const SAKURA := Color("#ff9ecf")
+const SKY := Color("#9ad8ff")
+const MINT := Color("#8ff0c8")
+const LAVENDER := Color("#c9b0ff")
+
+static var sel_trade := "market"
+static var _theme: Theme = null
+
+
+static func _sb(bg: Color, border: Color, bw := 2) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(14)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 7
+	sb.content_margin_bottom = 7
+	return sb
+
+
+## Власна тема вікна: круглі пастельні кнопки з підсвіткою, як в аніме-меню.
+static func theme() -> Theme:
+	if _theme != null:
+		return _theme
+	var th: Theme = Game.theme.duplicate() if Game.theme != null else Theme.new()
+	th.set_stylebox("normal", "Button", _sb(Color("#3a2f6b"), Color("#6b5aa8")))
+	th.set_stylebox("hover", "Button", _sb(Color("#4a3c86"), SAKURA))
+	th.set_stylebox("pressed", "Button", _sb(Color("#ff9ecf"), Color("#ffd1e8")))
+	th.set_stylebox("hover_pressed", "Button", _sb(Color("#ffb3d9"), Color.WHITE))
+	th.set_stylebox("disabled", "Button", _sb(Color("#2a2344"), Color("#3d3466"), 1))
+	th.set_stylebox("focus", "Button", _sb(Color(0, 0, 0, 0), SKY, 2))
+	th.set_color("font_color", "Button", Color("#fff4fb"))
+	th.set_color("font_hover_color", "Button", Color.WHITE)
+	th.set_color("font_pressed_color", "Button", Color("#2b1240"))
+	th.set_color("font_hover_pressed_color", "Button", Color("#2b1240"))
+	th.set_color("font_disabled_color", "Button", Color(1, 1, 1, 0.38))
+	_theme = th
+	return th
 
 static var sel_path := "war"
 static var sel_scheme := "sway"
@@ -34,7 +75,7 @@ static func box(bg: Color, border: Color, rad := 10, bw := 2, pad := 12) -> Styl
 
 static func card(parent: Control, border := LINE, bg := CARD) -> VBoxContainer:
 	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", box(bg, border))
+	pc.add_theme_stylebox_override("panel", box(bg, Color(border, 0.85), 16, 2, 14))
 	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
@@ -119,8 +160,9 @@ static func open(h: Hud, tab := "char") -> void:
 	var s := Paths.st()
 	var p := Player.ensure(Game.state)
 	var root := PanelContainer.new()
-	root.add_theme_stylebox_override("panel", box(BG, Color("#b08a3a"), 16, 3, 14))
+	root.add_theme_stylebox_override("panel", box(BG, SAKURA.darkened(0.15), 22, 3, 16))
 	root.custom_minimum_size = Vector2(1500, 840)
+	root.theme = theme()
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	root.add_child(v)
@@ -202,6 +244,7 @@ static func open(h: Hud, tab := "char") -> void:
 	var bottom := HBoxContainer.new()
 	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(bottom)
+	bottom.add_child(Game.make_label("P — Престол · Y — торгівля · L — володіння · M — мапа    ", 14, Color(1, 1, 1, 0.45), 0))
 	var cl := btn(bottom, "Закрити (Esc)", h.close_overlay, false, 18)
 	cl.custom_minimum_size = Vector2(260, 0)
 	h._show_overlay(root, 0.6)
@@ -245,7 +288,9 @@ static func _char(h: Hud, c: VBoxContainer) -> void:
 		if Paths.peak_value(k) > bv:
 			bv = Paths.peak_value(k)
 			best = k
-	lbl(ov, "Найближча вершина: %s %s — %d%%. Шлях обираєш ти: меч, монета, слово, тінь чи гільдія — або все разом." % [Paths.PEAKS[best].icon, Paths.PEAKS[best].name, int(bv * 100)], 15, Color("#a8f0c0"))
+	lbl(ov, "Найближча амбіція: %s %s (рівень %d) — %d%%. Гра нескінченна: меч, монета, слово, тінь, гільдія, острів — усе одразу або що завгодно." % [Paths.PEAKS[best].icon, Paths.PEAKS[best].name, Paths.amb_tier(best) + 1, int(bv * 100)], 15, MINT)
+	if Island.owned():
+		lbl(ov, "🏝️ Острів «%s»: поселень %d%s." % [Island.name_of(), Island.towns(h.world.wd).size(), " · 👑 Острівне королівство" if bool(Island.st().get("king", false)) else ""], 15, SKY)
 
 
 static func _paths(h: Hud, c: VBoxContainer) -> void:
@@ -291,16 +336,23 @@ static func _paths(h: Hud, c: VBoxContainer) -> void:
 
 
 static func _peaks(h: Hud, c: VBoxContainer) -> void:
-	lbl(c, "Вершини — різні способи пройти гру. Досягни однієї — і тебе запам'ятають. Досягни всіх — і про тебе знімуть аніме.", 16, Color("#ffd6ec"))
+	lbl(c, "🌟 Гра нескінченна — тут немає фіналу. Амбіції лише показують, куди можна рости. Досягнув рівня — ціль подвоюється, а ти отримуєш престиж. Іди всіма шляхами одночасно, як хочеш.", 16, SAKURA.lightened(0.3))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	c.add_child(grid)
 	for k in Paths.PEAKS:
 		var K: Dictionary = Paths.PEAKS[k]
-		var done: bool = Paths.st().peaks.has(k)
-		var cv := card(c, GOLD if done else LINE)
-		head(cv, "%s %s %s" % [K.icon, K.name, "— ДОСЯГНУТО!" if done else ""], GOLD if done else Color.WHITE)
-		lbl(cv, K.desc, 15, Color(1, 1, 1, 0.7))
-		bar(cv, Paths.peak_value(k), Paths.PATHS[K.path].color, "Загалом %d%%" % int(Paths.peak_value(k) * 100))
+		var t := Paths.amb_tier(k)
+		var col: Color = Paths.PATHS[K.path].color
+		var cv := card(grid, col.darkened(0.1))
+		cv.custom_minimum_size = Vector2(605, 0)
+		head(cv, "%s %s · рівень %d" % [K.icon, K.name, t], col.lightened(0.35))
+		lbl(cv, K.desc, 14, Color(1, 1, 1, 0.7))
+		bar(cv, Paths.peak_value(k), col, "До рівня %d: %d%%" % [t + 1, int(Paths.peak_value(k) * 100)])
 		for part in Paths.peak_progress(k):
-			bar(cv, float(part[0]) / float(part[1]), Color(Paths.PATHS[K.path].color, 0.6), "  %s: %d / %d" % [part[2], int(part[0]), int(part[1])])
+			bar(cv, float(part[0]) / float(part[1]), Color(col, 0.55), "  %s: %d / %d" % [part[2], int(part[0]), int(part[1])])
 
 
 static func _diplo(h: Hud, c: VBoxContainer) -> void:
@@ -410,7 +462,186 @@ static func _intrigue(h: Hud, c: VBoxContainer) -> void:
 	lbl(hv, "Претензії: %s (керувати — у розділі «⚔️ Війна»)" % (", ".join(PackedStringArray(s.claims.map(func(i): return h.world.wd.baronies[int(i)].name))) if not s.claims.is_empty() else "немає"), 15)
 
 
+## Ринок, де стоїть герой (у місті чи поруч на мапі), або найближчий — лише для перегляду.
+static func _market_here(h: Hud) -> Array:
+	var wd: WorldData = h.world.wd
+	if h.world.town != null and h.world.town.b.has("id") and not h.world.town.b.has("own") and not h.world.town.b.has("own_home"):
+		var tb: Dictionary = h.world.town.b
+		if int(tb.id) >= 0 and int(tb.id) < wd.baronies.size() and wd.baronies[int(tb.id)].name == tb.name:
+			return [wd.baronies[int(tb.id)], true]
+	var hc := Vector2(h.world.hero_cell())
+	var best: Dictionary = {}
+	var bd := 1e9
+	for b in Economy.markets(wd):
+		var d := Vector2(int(b.x), int(b.y)).distance_to(hc)
+		if d < bd:
+			bd = d
+			best = b
+	return [best, bd <= 2.5]
+
+
 static func _trade(h: Hud, c: VBoxContainer) -> void:
+	var r := row(c)
+	for t in [["market", "🏪 Ринок"], ["prices", "📊 Ціни світу"], ["caravans", "🐪 Каравани"], ["shops", "🏭 Майстерні й угоди"], ["news", "📰 Новини ринку"]]:
+		var tid: String = t[0]
+		var b := btn(r, t[1], func():
+			sel_trade = tid
+			open(h, "trade"), false, 17)
+		b.toggle_mode = true
+		b.button_pressed = tid == sel_trade
+	match sel_trade:
+		"market":
+			_trade_market(h, c)
+		"prices":
+			_trade_prices(h, c)
+		"caravans":
+			_trade_caravans(h, c)
+		"shops":
+			_trade_shops(h, c)
+		"news":
+			var nv := card(c)
+			head(nv, "📰 Новини ринку")
+			if Economy.st().log.is_empty():
+				lbl(nv, "Поки тихо. Купці грають у кості й скаржаться на податки.", 15, Color(1, 1, 1, 0.6))
+			for e in Economy.st().log:
+				lbl(nv, "День %d · %s" % [int(e.d), e.t], 15)
+
+
+static func _trade_market(h: Hud, c: VBoxContainer) -> void:
+	var wd: WorldData = h.world.wd
+	var mh := _market_here(h)
+	var b: Dictionary = mh[0]
+	var here: bool = mh[1]
+	if b.is_empty():
+		lbl(c, "Ринків поблизу немає.", 16)
+		return
+	var p := Player.ensure(Game.state)
+	var top := card(c, SAKURA.darkened(0.2))
+	head(top, "🏪 Ринок %s · %s" % [b.name, h.world.pol.rname(int(b.owner))], SAKURA.lightened(0.2))
+	lbl(top, ("Ти тут — можна купувати й продавати. " if here else "Ти не в місті — ціни видно, а торгувати можна, лише прийшовши сюди. ") +
+		"Вантаж %d/%d · 💰 %d. Купівля піднімає ціну, продаж — знижує. Торгові перки й угоди збільшують прибуток." % [Economy.cargo_count(), Economy.cargo_cap(), int(p.gold)], 14, Color(1, 1, 1, 0.8))
+	var g := GridContainer.new()
+	g.columns = 7
+	g.add_theme_constant_override("h_separation", 14)
+	g.add_theme_constant_override("v_separation", 6)
+	c.add_child(g)
+	for t in ["Товар", "Купити", "Продати", "Ринок", "Запас", "У тебе", "Дії"]:
+		g.add_child(Game.make_label(t, 15, GOLD, 2))
+	for k in Economy.GOODS:
+		var G: Dictionary = Economy.GOODS[k]
+		var pr := Economy.price(wd, b, k)
+		var ratio := float(pr) / float(G.base)
+		var tr := "▼ дешево" if ratio < 0.8 else ("▲ дорого" if ratio > 1.3 else "≈ норма")
+		var tc := MINT if ratio < 0.8 else (SAKURA if ratio > 1.3 else Color(1, 1, 1, 0.7))
+		g.add_child(Game.make_label("%s %s" % [G.icon, G.name], 16, Color.WHITE, 2))
+		g.add_child(Game.make_label("%d 💰" % Economy.buy_price(wd, b, k), 16, Color.WHITE, 2))
+		g.add_child(Game.make_label("%d 💰" % Economy.sell_price(wd, b, k), 16, Color.WHITE, 2))
+		g.add_child(Game.make_label(tr, 15, tc, 2))
+		g.add_child(Game.make_label(str(int(Economy.market(wd, b)[k])), 15, Color(1, 1, 1, 0.75), 2))
+		var have := int(Economy.st().cargo.get(k, 0))
+		g.add_child(Game.make_label(str(have) if have > 0 else "—", 15, GOLD if have > 0 else Color(1, 1, 1, 0.4), 2))
+		var ar := HBoxContainer.new()
+		ar.add_theme_constant_override("separation", 4)
+		g.add_child(ar)
+		var kk: String = k
+		for q in [1, 10]:
+			var qq: int = q
+			btn(ar, "+%d" % q, func():
+				if not h._err(Economy.buy(wd, b, kk, qq)):
+					Audio.sfx("buy")
+					open(h, "trade"), not here, 14)
+		btn(ar, "Продати все", func():
+			var got := Economy.sell(wd, b, kk, have)
+			h.toast("Продано за %d 💰." % got, GOLD)
+			Audio.sfx("coin")
+			open(h, "trade"), not here or have <= 0, 14)
+
+
+static func _near_markets(h: Hud, n: int) -> Array:
+	var wd: WorldData = h.world.wd
+	var hc := Vector2(h.world.hero_cell())
+	var ms := Economy.markets(wd).filter(func(b): return b.type in ["city", "capital", "town", "port", "mine", "fortress"])
+	ms.sort_custom(func(a, b): return Vector2(int(a.x), int(a.y)).distance_to(hc) < Vector2(int(b.x), int(b.y)).distance_to(hc))
+	return ms.slice(0, n)
+
+
+static func _trade_prices(h: Hud, c: VBoxContainer) -> void:
+	var wd: WorldData = h.world.wd
+	var ms := _near_markets(h, 7)
+	lbl(c, "📊 Ціни продажу в найближчих містах. 🟢 — дешево (купуй), 🌸 — дорого (продавай). Знизу — найкращі угоди просто зараз.", 15, SKY)
+	var g := GridContainer.new()
+	g.columns = ms.size() + 1
+	g.add_theme_constant_override("h_separation", 12)
+	g.add_theme_constant_override("v_separation", 5)
+	c.add_child(g)
+	g.add_child(Game.make_label("Товар", 15, GOLD, 2))
+	for b in ms:
+		g.add_child(Game.make_label(str(b.name), 14, GOLD, 2))
+	for k in Economy.GOODS:
+		g.add_child(Game.make_label("%s %s" % [Economy.GOODS[k].icon, Economy.GOODS[k].name], 15, Color.WHITE, 2))
+		for b in ms:
+			var pr := Economy.price(wd, b, k)
+			var ratio := float(pr) / float(Economy.GOODS[k].base)
+			g.add_child(Game.make_label(str(pr), 15, MINT if ratio < 0.8 else (SAKURA if ratio > 1.3 else Color(1, 1, 1, 0.8)), 2))
+	var deals: Array = []
+	for a in ms:
+		for b in ms:
+			if a == b:
+				continue
+			for k in Economy.GOODS:
+				var gain := Economy.sell_price(wd, b, k) - Economy.buy_price(wd, a, k)
+				if gain > 0:
+					deals.append([gain, k, a, b])
+	deals.sort_custom(func(x, y): return x[0] > y[0])
+	var dv := card(c, MINT.darkened(0.3))
+	head(dv, "💡 Найкращі угоди (за одиницю)", MINT)
+	if deals.is_empty():
+		lbl(dv, "Ціни вирівнялись — вигідних угод поблизу немає. Глянь далі або зачекай на новини ринку.", 15, Color(1, 1, 1, 0.6))
+	for d in deals.slice(0, 6):
+		lbl(dv, "%s %s: купити в %s → продати в %s · +%d 💰 за одиницю" % [Economy.GOODS[d[1]].icon, Economy.GOODS[d[1]].name, d[2].name, d[3].name, int(d[0])], 15)
+
+
+static func _trade_caravans(h: Hud, c: VBoxContainer) -> void:
+	var wd: WorldData = h.world.wd
+	var s := Economy.st()
+	var cap := 1 + Paths.level("trade") / 2 + int(Paths.bonus("pact_slots"))
+	lbl(c, "🐪 Власні каравани (%d/%d): самі шукають найвигідніший рейс поруч, купують дешево й продають дорого. Надлишок понад 1500 💰 обігових — тобі. Небезпека: розбійники, війни, окуповані землі. Охорона береже вантаж і везе більше." % [s.cvs.size(), cap], 15, SKY)
+	for i in s.cvs.size():
+		var cv: Dictionary = s.cvs[i]
+		var cc := card(c, SAKURA.darkened(0.3))
+		var status := ""
+		if int(cv.to) >= 0:
+			status = "у дорозі %s → %s (прибуття: день %d)" % [wd.baronies[int(cv.from)].name, wd.baronies[int(cv.to)].name, int(cv.eta)]
+		else:
+			status = "чекає в %s" % wd.baronies[int(cv.at)].name
+		head(cc, "🐪 «%s» — веде %s" % [cv.name, cv.leader], SAKURA.lightened(0.25))
+		var cg: Array = []
+		for g in cv.cargo:
+			cg.append("%s ×%d" % [Economy.GOODS[g].icon, int(cv.cargo[g])])
+		lbl(cc, "%s · вантаж: %s · обігові %d 💰 · прибуток %+d 💰 за %d рейсів · охорона %d/3 · місткість %d%s" % [status, ", ".join(PackedStringArray(cg)) if not cg.is_empty() else "порожньо",
+			int(cv.gold), int(cv.profit), int(cv.trips), int(cv.guards), Economy.cv_cap(cv), (" · останній рейс: " + str(cv.last)) if str(cv.get("last", "")) != "" else ""], 15)
+		var rr := row(cc)
+		var cvv: Dictionary = cv
+		var gl := int(cv.guards)
+		btn(rr, "🛡️ Охорона (%d 💰)" % Economy.GUARD_COST[gl] if gl < Economy.GUARD_COST.size() else "🛡️ Охорона найкраща", func():
+			if not h._err(Economy.guard_up(cvv)):
+				open(h, "trade"), gl >= Economy.GUARD_COST.size(), 14)
+		btn(rr, "📦 Розпустити (+%d 💰)" % int(cv.gold), func():
+			Player.ensure(Game.state).gold = int(Player.ensure(Game.state).gold) + int(cvv.gold)
+			s.cvs.erase(cvv)
+			open(h, "trade"), int(cv.to) >= 0, 14)
+	var nv := card(c)
+	head(nv, "➕ Новий караван — %d 💰 (включно з 1000 обігових). Обери рідне місто:" % Economy.CARAVAN_COST)
+	var r := row(nv)
+	for b in _near_markets(h, 6):
+		var bb: Dictionary = b
+		btn(r, "🐪 %s" % b.name, func():
+			if not h._err(Economy.buy_caravan(wd, bb)):
+				h.toast("🐪 Караван вирушить із %s, щойно знайде вигідний рейс!" % bb.name, GOLD, 5.0)
+				open(h, "trade"), s.cvs.size() >= cap, 14)
+
+
+static func _trade_shops(h: Hud, c: VBoxContainer) -> void:
 	var pol: Politics = h.world.pol
 	var s := Paths.st()
 	var daily := 0
@@ -419,7 +650,7 @@ static func _trade(h: Hud, c: VBoxContainer) -> void:
 	for k in s.pacts:
 		if s.pacts[k] == "trade":
 			daily += Ventures.pact_income(int(k))
-	lbl(c, "💰 Торговий дім · майстерень %d/%d · дохід ~%d 💰/день · за весь час %d 💰 · каравани гільдії — на ринках міст." % [s.shops.size(), Ventures.shop_cap(), daily, Paths.stat("trade_earned")], 15, Color("#ffd6ec"))
+	lbl(c, "🏭 Майстерні %d/%d · дохід ~%d 💰/день · торговий прибуток за весь час %d 💰. Дохід майстерні залежить від ціни її товару в місті — живий ринок!" % [s.shops.size(), Ventures.shop_cap(), daily, Paths.stat("trade_earned")], 15, SKY)
 	var mv := card(c)
 	head(mv, "🏭 Твої майстерні")
 	if s.shops.is_empty():
@@ -427,9 +658,10 @@ static func _trade(h: Hud, c: VBoxContainer) -> void:
 	for i in s.shops.size():
 		var sh: Dictionary = s.shops[i]
 		var B: Dictionary = h.world.wd.baronies[int(sh.city)]
+		var gk: String = Ventures.SHOPS[sh.kind].get("good", "beer")
 		var r := row(mv)
-		lbl(r, "%s %s %s у %s (%s) · %s · заробила %d 💰" % [Ventures.SHOPS[sh.kind].icon, Ventures.SHOPS[sh.kind].name, "★".repeat(int(sh.lvl)), B.name, pol.rname(int(B.owner)),
-			"⏸ війна!" if bool(sh.get("paused", false)) else "+%d/день" % Ventures.shop_income(pol, sh), int(sh.earned)], 15).custom_minimum_size.x = 860
+		lbl(r, "%s %s %s у %s · %s за %d 💰 · %s · заробила %d 💰" % [Ventures.SHOPS[sh.kind].icon, Ventures.SHOPS[sh.kind].name, "★".repeat(int(sh.lvl)), B.name, Economy.GOODS[gk].name.to_lower(),
+			Economy.price(h.world.wd, B, gk), "⏸ війна!" if bool(sh.get("paused", false)) else "+%d/день" % Ventures.shop_income(pol, sh), int(sh.earned)], 15).custom_minimum_size.x = 880
 		var ii: int = i
 		btn(r, "⬆️ Рівень (%d💰)" % (Ventures.shop_cost(sh.kind) * int(sh.lvl)), func():
 			if not h._err(Ventures.upgrade_shop(ii)):
@@ -449,12 +681,14 @@ static func _trade(h: Hud, c: VBoxContainer) -> void:
 		b.button_pressed = cid == sel_city
 	if sel_city >= 0:
 		var kr := row(bv)
+		var sc: Dictionary = h.world.wd.baronies[sel_city]
 		for k in Ventures.SHOPS:
 			var kk: String = k
-			btn(kr, "%s %s — %d💰" % [Ventures.SHOPS[k].icon, Ventures.SHOPS[k].name, Ventures.shop_cost(k)], func():
+			var g2: String = Ventures.SHOPS[k].good
+			btn(kr, "%s %s — %d💰 (%s тут %d)" % [Ventures.SHOPS[k].icon, Ventures.SHOPS[k].name, Ventures.shop_cost(k), Economy.GOODS[g2].icon, Economy.price(h.world.wd, sc, g2)], func():
 				if not h._err(Ventures.buy_shop(kk, h.world.wd.baronies[sel_city])):
 					h.toast("🏭 Нова майстерня в %s!" % h.world.wd.baronies[sel_city].name, GOLD)
-					open(h, "trade"))
+					open(h, "trade"), false, 14)
 	var pv := card(c)
 	head(pv, "📜 Торгові угоди")
 	var any := false
@@ -483,7 +717,7 @@ static func _war(h: Hud, c: VBoxContainer) -> void:
 	for k in Ventures.DOCTRINES:
 		var D: Dictionary = Ventures.DOCTRINES[k]
 		var on: bool = str(s.doctrine) == k
-		var cv := card(dr, GOLD if on else LINE, Color("#2a1f3a") if on else CARD)
+		var cv := card(dr, GOLD if on else LINE, Color("#3a2d63") if on else CARD)
 		cv.add_child(Game.make_label("%s %s" % [D.icon, D.name], 17, GOLD if on else Color.WHITE, 2))
 		lbl(cv, D.desc, 13, Color(1, 1, 1, 0.75))
 		var kk: String = k
@@ -552,7 +786,7 @@ static func _awards(h: Hud, c: VBoxContainer) -> void:
 	for k in Paths.AWARDS:
 		var A: Array = Paths.AWARDS[k]
 		var got: bool = s.awards.has(k)
-		var cv := card(grid, GOLD if got else Color(1, 1, 1, 0.12), Color("#2a1f3a") if got else Color("#18121f"))
+		var cv := card(grid, GOLD if got else Color(1, 1, 1, 0.12), Color("#3a2d63") if got else Color("#231c40"))
 		cv.custom_minimum_size = Vector2(390, 0)
 		cv.add_child(Game.make_label("%s %s" % [A[0], A[1]], 18, GOLD if got else Color(1, 1, 1, 0.45), 2))
 		lbl(cv, A[2], 13, Color(1, 1, 1, 0.75 if got else 0.4))

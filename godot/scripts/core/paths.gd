@@ -1,5 +1,5 @@
 ## v0.35 — «Шляхи життя» (як у Crusader Kings III): навички героя, п'ять шляхів розвитку з деревами перків,
-## досвід за дії, престиж і слава, нагороди, «Вершини» (різні способи пройти гру — війна, торгівля, дипломатія,
+## досвід за дії, престиж і слава, нагороди, амбіції (нескінченні орієнтири — війна, торгівля, дипломатія,
 ## інтриги, гільдія або все разом) і сюжетні арки за мотивами аніме й манґи (події з вибором, як у CK3).
 ## Стан: Game.state.paths = {focus, xp{}, perks[], prestige, renown, awards[], story{}, pending[], ev_day, seen{}, stats{},
 ##   opinion{}, cool{}, pacts{}, schemes[], claims[], hooks[], shops[], doctrine, contract{}, peaks[]}.
@@ -55,13 +55,15 @@ const PATHS := {
 ## Дії → досвід шляхів.
 const NOTE_XP := {"kill": ["guild", 2], "dungeon": ["guild", 40], "guild": ["guild", 35], "guild_reg": ["guild", 20], "town": ["diplo", 3]}
 
-## «Вершини» — різні способи пройти гру. Будь-яку можна досягти, а можна й усі.
+## Амбіції — орієнтири, а не фінал: гра нескінченна. Кожна амбіція має рівні; досягнув — ціль подвоюється.
+## Можна йти всіма шляхами одночасно.
 const PEAKS := {
-	"conqueror": {"name": "Завойовник", "icon": "⚔️", "path": "war", "desc": "Король, 10 поселень, 25 перемог."},
-	"merchant": {"name": "Торгова імперія", "icon": "💰", "path": "trade", "desc": "8 майстерень, 3 торгові угоди, 50 000 💰 торгового прибутку."},
-	"peacemaker": {"name": "Голуб миру", "icon": "🕊️", "path": "diplo", "desc": "5 держав із прихильністю 60+, 2 союзи, 3 укладені миру."},
-	"shadow": {"name": "Тіньовий володар", "icon": "🗡️", "path": "intrigue", "desc": "Компромат на 5 правителів, 10 вдалих змов, гільдія злодіїв."},
-	"legend": {"name": "Легенда гільдії", "icon": "📋", "path": "guild", "desc": "Ранг S у гільдії, 8 нагород, 500 слави."},
+	"conqueror": {"name": "Завойовник", "icon": "⚔️", "path": "war", "desc": "Поселення, перемоги, баронства."},
+	"merchant": {"name": "Торгова імперія", "icon": "💰", "path": "trade", "desc": "Майстерні, каравани, торговий прибуток."},
+	"peacemaker": {"name": "Голуб миру", "icon": "🕊️", "path": "diplo", "desc": "Дружні держави, союзи, укладені миру."},
+	"shadow": {"name": "Тіньовий володар", "icon": "🗡️", "path": "intrigue", "desc": "Компромат, вдалі змови, сила злодіїв."},
+	"legend": {"name": "Легенда гільдії", "icon": "📋", "path": "guild", "desc": "Квести, підземелля, нагороди, слава."},
+	"islander": {"name": "Володар хвиль", "icon": "🏝️", "path": "trade", "desc": "Острів, острівні поселення, жителі острова."},
 }
 
 const AWARDS := {
@@ -87,6 +89,10 @@ const AWARDS := {
 	"story_diplo": ["📜", "Печатка реаліста", "Пройдено арку «Реаліст на троні»"],
 	"story_intrigue": ["🎭", "Маска короля", "Пройдено арку «Шахова партія тіней»"],
 	"story_guild": ["✨", "Квітка, що пам'ятає", "Пройдено арку «Після походу героїв»"],
+	"island_lord": ["🏝️", "Ключ від острова", "Отримано власний острів"],
+	"island_crown": ["🌊", "Корона хвиль", "Проголошено Острівне королівство"],
+	"caravan_lord": ["🐪", "Пан караванів", "3 власні каравани"],
+	"market_shark": ["🦈", "Ринкова акула", "50 000 💰 торгового прибутку"],
 }
 
 
@@ -259,24 +265,35 @@ static func on_victory(n := 1) -> void:
 
 # ---------------------------------------------------------------- вершини й нагороди
 
+static func amb_tier(key: String) -> int:
+	return int(st().get("amb", {}).get(key, 0))
+
+
 static func peak_progress(key: String) -> Array:
 	var d := Domain.st()
+	var m := 1 << amb_tier(key)
 	var parts: Array = []
 	match key:
 		"conqueror":
-			parts = [[int(d.title), 3, "титул"], [d.towns.size(), 10, "поселень"], [stat("battles"), 25, "перемог"]]
+			parts = [[d.towns.size(), 3 * m, "поселень"], [stat("battles"), 10 * m, "перемог"], [d.baronies.size(), m, "баронств"]]
 		"merchant":
-			parts = [[st().shops.size(), 8, "майстерень"], [st().pacts.values().filter(func(x): return x == "trade").size(), 3, "торгових угод"], [stat("trade_earned"), 50000, "💰 прибутку"]]
+			parts = [[st().shops.size() + Economy.st().cvs.size(), 2 * m, "майстерень і караванів"], [stat("trade_earned"), 10000 * m, "💰 прибутку"]]
 		"peacemaker":
 			var friends := 0
 			for k in st().opinion:
 				if int(st().opinion[k]) >= 60:
 					friends += 1
-			parts = [[friends, 5, "друзів-держав"], [st().pacts.values().filter(func(x): return x == "alliance").size(), 2, "союзів"], [stat("peace"), 3, "мирів"]]
+			parts = [[friends, 2 * m, "друзів-держав"], [st().pacts.size(), m, "угод і союзів"], [stat("peace"), m, "мирів"]]
 		"shadow":
-			parts = [[st().hooks.size(), 5, "компроматів"], [stat("schemes_ok"), 10, "вдалих змов"], [Orgs.guild_lvl("thief"), 1, "гільдія злодіїв"]]
+			parts = [[st().hooks.size(), 2 * m, "компроматів"], [stat("schemes_ok"), 4 * m, "вдалих змов"]]
 		"legend":
-			parts = [[Guild.rank_i(Guild.state()), 6, "ранг гільдії"], [st().awards.size(), 8, "нагород"], [int(st().renown), 500, "слави"]]
+			parts = [[stat("quests"), 10 * m, "квестів гільдії"], [stat("dungeons"), 4 * m, "підземель"], [int(st().renown), 150 * m, "слави"]]
+		"islander":
+			var pop := 0
+			var its: Array = Island.towns(Game.world) if Game.world != null else []
+			for t in its:
+				pop += int(t.pop)
+			parts = [[1 if Island.owned() else 0, 1, "острів"], [Island.towns(Game.world).size() if Game.world != null else 0, 2 * m, "поселень на острові"], [pop, 60 * m, "жителів острова"]]
 	return parts
 
 
@@ -313,18 +330,21 @@ static func _check_awards() -> Array:
 		"dove": stat("peace") >= 1, "friend_kings": friends >= 3, "ring_alliance": st().pacts.values().has("alliance"),
 		"black_cat": stat("schemes_ok") >= 1, "chess_master": stat("schemes_ok") >= 10,
 		"guild_medal": g >= 4, "s_rank": g >= 6, "delver": stat("dungeons") >= 10,
-		"baron_ring": int(d.title) >= 1, "ducal_crown": int(d.title) >= 2, "bread_crown": Domain.total_pop() >= 500,
+		"baron_ring": int(d.title) >= 1, "island_lord": Island.owned(), "caravan_lord": Economy.st().cvs.size() >= 3, "market_shark": stat("trade_earned") >= 50000, "ducal_crown": int(d.title) >= 2, "bread_crown": Domain.total_pop() >= 500,
 	}
 	for k in conds:
 		if conds[k]:
 			var m := give_award(k)
 			if m != "":
 				out.append(m)
+	if not (st().get("amb") is Dictionary):
+		st().amb = {}
 	for k in PEAKS:
-		if not st().peaks.has(k) and peak_value(k) >= 1.0:
-			st().peaks.append(k)
-			add_prestige(200)
-			out.append("🏔️ ВЕРШИНУ ДОСЯГНУТО: %s %s! Барди вже складають пісні, а хроністи — заздрять." % [PEAKS[k].icon, PEAKS[k].name])
+		if peak_value(k) >= 1.0:
+			var t := amb_tier(k) + 1
+			st().amb[k] = t
+			add_prestige(60 * t)
+			out.append("🌟 Амбіцію «%s %s» досягнуто — рівень %d! Барди складають пісню, а нова ціль уже вдвічі більша." % [PEAKS[k].icon, PEAKS[k].name, t])
 	return out
 
 
@@ -341,6 +361,10 @@ static func daily(pol: Politics) -> Array:
 	out.append_array(Ventures.daily(pol))
 	out.append_array(_check_awards())
 	# сюжет: черговий розділ, коли рівень шляху дозволяє; або випадкова подія
+	# острів у тумані — гарантовано один раз за перший місяць гри
+	if s.pending.is_empty() and not Island.owned() and not s.seen.has("r_island") and Island.cx >= 0 and day >= 6:
+		s.pending.append("r_island")
+		s.ev_day = day
 	if s.pending.is_empty() and day - int(s.ev_day) >= 4:
 		var ev := PathsData.next_story(s)
 		if ev.is_empty() and randf() < 0.12:
@@ -396,6 +420,9 @@ static func apply(fx: Dictionary) -> String:
 					bits.append(m)
 			"focus":
 				st().focus = str(v)
+			"island":
+				var e := Island.grant(Game.world)
+				bits.append("🏝️ острів «%s» тепер твій! Пливи туди з будь-якої гавані" % Island.name_of() if e == "" else e)
 			_:
 				if str(k).begins_with("xp_"):
 					gain(str(k).substr(3), int(v))
