@@ -506,19 +506,35 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # ---------------------------------------------------------------- overlays
 
+var _dlg_cl: CanvasLayer
+var _dlg_root: Control
+
+
+## Куди класти вікно: у підземеллі HUD схований, тож вікна йдуть в окремий шар поверх рівня.
+func _overlay_parent() -> Control:
+	if world == null or world.dungeon == null:
+		return _root
+	if not is_instance_valid(_dlg_cl):
+		_dlg_cl = CanvasLayer.new()
+		_dlg_cl.layer = 60
+		_dlg_cl.process_mode = Node.PROCESS_MODE_ALWAYS
+		get_tree().root.add_child(_dlg_cl)
+		_dlg_root = Control.new()
+		_dlg_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_dlg_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_dlg_root.theme = Game.theme
+		_dlg_cl.add_child(_dlg_root)
+	return _dlg_root
+
+
 func _show_overlay(content: Control, dim: float = 0.55, center: bool = true) -> void:
-	# під час підземелля HUD прихований: вікно заморозило б гру невидимою паузою
-	if world != null and world.dungeon != null:
-		print("HUD: вікно під час підземелля пропущено — ", get_stack())
-		content.queue_free()
-		return
 	close_overlay()
 	_hero_tab = _pending_tab
 	_pending_tab = ""
 	_overlay = ColorRect.new()
 	(_overlay as ColorRect).color = Color(0.04, 0.02, 0.08, dim)
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_root.add_child(_overlay)
+	_overlay_parent().add_child(_overlay)
 	if center:
 		var cc := CenterContainer.new()
 		cc.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1065,7 +1081,17 @@ func _realm_details(det: VBoxContainer, id: int) -> void:
 		add.call("☠️ Цієї держави більше немає.", 20, Color("#ff9a9a"))
 		return
 	var traits := ", ".join(PackedStringArray(S.ruler.traits.map(func(t): return Politics.TRAITS[t].name)))
-	add.call("👑 %s · %d років · %s" % [pol.ruler_full(id), int(S.ruler.age), traits], 19, Game.C_GOLD)
+	add.call("👑 %s · %d років · %s%s" % [pol.ruler_full(id), int(S.ruler.age), traits, " · регентство" if S.ruler.get("regent", false) else ""], 19, Game.C_GOLD)
+	var fam := pol.family(id)
+	var ftxt := ""
+	if not fam.spouse.is_empty():
+		var sf := int(fam.spouse.get("from", -1))
+		ftxt = "💍 %s %s%s" % ["Королева" if fam.spouse.female else "Король-консорт", fam.spouse.name, (" (з %s)" % pol.rname(sf)) if sf >= 0 and sf < pol.P.realms.size() else ""]
+	else:
+		ftxt = "💍 неодружений" if not fam.female else "💍 неодружена"
+	if not fam.kids.is_empty():
+		ftxt += " · Діти: " + ", ".join(PackedStringArray(fam.kids.map(func(k): return "%s %s (%d%s)" % ["👧" if k.female else "👦", k.name, int(k.age), (", шлюб з " + pol.rname(int(k.wed))) if int(k.get("wed", -1)) >= 0 and int(k.wed) != id else ""])))
+	add.call(ftxt, 16, Color("#ffd6ec"))
 	var own := pol.owned(id)
 	var army := 0.0
 	for a in pol.P.armies:
@@ -1358,7 +1384,10 @@ func _bag_col(p: Dictionary, town: Dictionary) -> VBoxContainer:
 	col.add_theme_constant_override("separation", 6)
 	var head := HBoxContainer.new()
 	col.add_child(head)
-	head.add_child(Game.make_label("🎒 Сумка %d/%d%s" % [p.bag.size(), Player.BAG_MAX, (" · %s" % Items.SLOT_NAME[_inv_slot]) if _inv_slot != "" else ""], 18, Color(1, 1, 1, 0.7), 3))
+	var bl := Game.make_label("🎒 Сумка %d/%d%s" % [p.bag.size(), Player.bag_max(p), (" · %s" % Items.SLOT_NAME[_inv_slot]) if _inv_slot != "" else ""], 18, Color(1, 1, 1, 0.7), 3)
+	bl.tooltip_text = "Місткість: " + Player.bag_parts(p)
+	bl.mouse_filter = Control.MOUSE_FILTER_STOP
+	head.add_child(bl)
 	if _inv_slot != "":
 		_small_btn(head, "Усе", func():
 			_inv_slot = ""
@@ -1516,7 +1545,7 @@ func open_smith(b: Dictionary) -> void:
 		seed(int(b.id) * 7919 + day * 131)
 		for i in 4:
 			var lvl := maxi(1, int(p.lvl) + randi_range(-1, 2))
-			stock.append(Items.make(str(p.cls), lvl, mini(3, Items.roll_rarity(0.03 * int(b.dev))), Items.SLOTS[(i * 3 + day) % Items.SLOTS.size()]))
+			stock.append(Items.make(str(p.cls), lvl, mini(3, Items.roll_rarity(0.03 * int(b.dev))), Items.GEAR[(i * 3 + day) % Items.GEAR.size()]))
 		randomize()
 		Game.state.smith = {"key": key, "stock": stock}
 	var stock: Array = Game.state.smith.stock
@@ -1583,10 +1612,24 @@ func open_service(b: Dictionary, name: String) -> void:
 			open_settlement(b)
 		"Шахта":
 			world.enter_dungeon(world.mine_info(b))
-		"Мій дім":
+		"Мій дім", "Дім", "Город", "Бібліотека", "Оранжерея":
 			open_house(b)
-		"Мої землі":
+		"Мої землі", "Садиба":
 			open_land(b)
+		"Скриня", "Льох":
+			open_stash(b)
+		"Майстерня":
+			open_workshop(b)
+		"Алхімічна лабораторія":
+			open_lab(b)
+		"Кухня":
+			open_kitchen(b)
+		"Ферма", "Лісопильня", "Каменоломня", "Корчма", "Торжок", "Каплиця Люмі", "Казарма":
+			var LB: Dictionary = {}
+			for k in Estate.LAND_BUILD:
+				if Estate.LAND_BUILD[k].name == name:
+					LB = Estate.LAND_BUILD[k]
+			_simple_panel("%s %s" % [LB.get("icon", ""), name], "%s\nКерувати всім — у Садибі." % LB.get("desc", ""), b)
 		"Маєтки":
 			open_estate_agent(b)
 		"Стайня":
@@ -1813,9 +1856,37 @@ func open_shop(b: Dictionary, name: String) -> void:
 	l.custom_minimum_size.x = 720
 	v.add_child(l)
 	_trade_row(v, b, [name, "Крамниця"] if name != "Магічна лавка" else [name])
+	if name == "Крамниця":
+		_backpack_row(v, b, name)
 	var c := _button(v, "Вийти", close_overlay)
 	_show_overlay(pv[0], 0.35)
 	c.grab_focus.call_deferred()
+
+
+## Рюкзаки в крамниці: більші — у великих містах.
+func _backpack_row(v: VBoxContainer, b: Dictionary, name: String) -> void:
+	var p := Player.ensure(Game.state)
+	var top := {"village": 1, "mine": 1, "fortress": 2, "town": 2, "port": 3, "city": 3, "capital": 4}.get(str(b.type), 1) as int
+	_info(v, "🎒 Рюкзаки (сумка зараз %d місць: %s)" % [Player.bag_max(p), Player.bag_parts(p)], 16, Game.C_GOLD)
+	var row := _row(v)
+	var cur = p.gear.get("backpack")
+	for t in top + 1:
+		var B: Array = Items.BACKPACKS[t]
+		var it := Items.backpack(t, int(p.lvl))
+		var has: bool = cur is Dictionary and str(cur.name) == str(B[0])
+		var bt := _small_btn(row, "%s +%d · %d 💰" % [B[0], int(B[1]), int(B[2])], func():
+			if int(p.gold) < int(B[2]):
+				toast("Не вистачає золота.", Color("#ffb3b3"))
+				return
+			p.gold = int(p.gold) - int(B[2])
+			var old = p.gear.get("backpack")
+			p.gear.backpack = it
+			if old is Dictionary:
+				p.bag.append(old)
+			Audio.sfx("buy", -6.0)
+			toast("🎒 %s — тепер у сумці %d місць!" % [B[0], Player.bag_max(p)], Game.C_GOLD)
+			open_shop(b, name), has or int(p.gold) < int(B[2]))
+		bt.tooltip_text = Items.tooltip(it, cur)
 
 
 func open_market(b: Dictionary) -> void:
@@ -2471,7 +2542,7 @@ func open_stash(b: Dictionary) -> void:
 					if h.stash.size() < Estate.stash_cap():
 						h.stash.append(p.bag[i])
 						p.bag.remove_at(i)
-				elif p.bag.size() < Player.BAG_MAX:
+				elif p.bag.size() < Player.bag_max(p):
 					p.bag.append(h.stash[i])
 					h.stash.remove_at(i)
 				open_stash(b))

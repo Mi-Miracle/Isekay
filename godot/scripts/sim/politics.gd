@@ -626,6 +626,7 @@ func _ai_armies(day: int, rng: Rng) -> void:
 			if e.to == nxt:
 				cost = e.cost
 		var days := maxf(1.0, roundf(cost / 5.0 * (1.4 if winter else 1.0)))
+		army.step = 1.0 / days
 		army.prog = float(army.prog) + 1.0 / days
 		if army.prog >= 1.0:
 			army.node = nxt
@@ -980,14 +981,21 @@ func _random_events(day: int, rng: Rng) -> void:
 			var old := ruler_full(id)
 			var cause: String = rng.pick(["від старості", "вдавившись куркою на бенкеті", "на полюванні (ведмідь був сильніший)", "від підозрілого вина", "впавши з балкона, коли махав натовпу", "від сміху (жарт був справді смішний)"])
 			var was_f: bool = s.ruler.female
-			var heir := make_ruler(rng, day)
-			heir.age = rng.rangei(16, 40)
-			if rng.chance(0.3):
-				heir.name = s.ruler.name
-				heir.female = s.ruler.female
-				heir.epithet = rng.pick(EPITHETS)[1 if heir.female else 0]
-				heir.number = int(s.ruler.number) + 1
+			var sc := succession(id, day, rng)
+			var heir: Dictionary = sc.get("heir", {})
+			var claim := int(sc.get("claim", -1))
+			if heir.is_empty():
+				heir = make_ruler(rng, day)
+				heir.age = rng.rangei(16, 40)
+				heir.number = 1
+			else:
+				# решта дітей лишаються при дворі як брати й сестри нового правителя
+				var rest: Array = family(id).kids.filter(func(k): return str(k.name) != str(heir.name))
+				heir.kids = []
+				heir.siblings = rest
 			s.ruler = heir
+			if claim >= 0 and not st(claim).dead and not at_war(claim, id) and rng.chance(0.45):
+				get_tree_safe_war(claim, id, day, rng)
 			s.stability = float(s.stability) - 12
 			var tn := ", ".join(PackedStringArray(heir.traits.map(func(t): return TRAITS[t].name)))
 			log_event(day, "👑 %s %s %s. На трон сходить %s (%s)." % [old, "померла" if was_f else "помер", cause, ruler_full(id), tn], "dynasty", [id])
@@ -1118,7 +1126,7 @@ func _demon_ai(day: int, rng: Rng) -> void:
 	if did < 0 or st(did).dead:
 		return
 	if day >= int(P.next_invasion):
-		P.next_invasion = day + 80 + rng.rangei(0, 60)
+		P.next_invasion = day + 45 + rng.rangei(0, 35)
 		# легіон висаджується з моря на узбережжі однієї з держав
 		var coast := wd.baronies.filter(func(b): return b.coastal and not is_demon(int(b.owner)) and b.type != "capital")
 		if not coast.is_empty():
@@ -1127,7 +1135,7 @@ func _demon_ai(day: int, rng: Rng) -> void:
 			_new_army(did, size, at.id, "Легіон Пітьми №%d" % (int(P.next_id) % 100), {"morale": 1.1, "icon": "demon", "born": day})
 			log_event(day, "😈 Володар Демонів Малдраґор шле легіон (%s) за море! Він висадився біля %s (%s)." % [fmt(size), at.name, rname(int(at.owner))], "war", [did, at.owner])
 	if day >= int(P.next_horde):
-		P.next_horde = day + 45 + rng.rangei(0, 45)
+		P.next_horde = day + 25 + rng.rangei(0, 25)
 		var kinds := {"deathforest": "Орда нежиті", "boneplains": "Скелетна навала", "despair": "Болотяна орда", "graveyard": "Повстання мерців", "frost": "Крижана орда", "volcano": "Вогняна навала", "banditwoods": "Банда Розбійних Хащ"}
 		var lms := wd.landmarks.filter(func(l): return kinds.has(l.key))
 		if not lms.is_empty():
@@ -1197,9 +1205,175 @@ func tick(day: int) -> void:
 		if (day + int(s.id)) % 7 == 0:
 			_ai_diplomacy(s, day, rng, borders)
 	_random_events(day, rng)
+	_families(day, rng)
+	_court_life(day, rng)
 	_separatism(day, rng)
 	_demon_ai(day, rng)
 	Heroes.tick_heroes(self, day, rng)
+
+
+# ---------------------------------------------------------------- династії (v0.29)
+## У правителя є подружжя (часто — з іншої держави) і діти. Політичні шлюби дають союзи,
+## діти дорослішають і успадковують трон; без спадкоємця родичі з інших дворів заявляють права — війна за спадщину.
+
+func family(id: int) -> Dictionary:
+	var r: Dictionary = st(id).ruler
+	if not (r.get("kids") is Array):
+		# перший погляд на двір: у дорослих правителів часто вже є подружжя й діти
+		var rng := Rng.new((wd.world_seed * 17 + id * 7919 + int(r.get("since", 0))) & Rng.M32)
+		r.kids = []
+		r.spouse = {}
+		if int(r.age) >= 24 and rng.chance(0.65):
+			r.spouse = _person(rng, not bool(r.female), maxi(18, int(r.age) + rng.rangei(-8, 3)))
+			for i in rng.rangei(0, mini(4, (int(r.age) - 20) / 6)):
+				r.kids.append(_person(rng, rng.chance(0.5), rng.rangei(0, maxi(0, int(r.age) - 22))))
+	if not (r.get("spouse") is Dictionary):
+		r.spouse = {}
+	return r
+
+
+func _person(rng: Rng, female: bool, age: int) -> Dictionary:
+	return {"name": rng.pick(PERSON_F if female else PERSON_M), "female": female, "age": age, "from": -1, "wed": -1}
+
+
+func _families(day: int, rng: Rng) -> void:
+	for s in P.realms:
+		if s.dead or is_demon(s.id):
+			continue
+		var id: int = s.id
+		var r := family(id)
+		# старіння дітей і подружжя
+		if day % 360 == 0 and day > 0:
+			for k in r.kids:
+				k.age = int(k.age) + 1
+			if not r.spouse.is_empty():
+				r.spouse.age = int(r.spouse.get("age", 30)) + 1
+		# народження
+		if not r.spouse.is_empty() and int(r.age) < 52 and r.kids.size() < 5 and rng.chance(0.0035):
+			var kid := _person(rng, rng.chance(0.5), 0)
+			r.kids.append(kid)
+			log_event(day, "👶 При дворі %s поповнення: %s %s народив%s %s. Дзвони дзвонять!" % [rname(id), ruler_title(id), r.name, "ла" if r.female else "", ("доньку " if kid.female else "сина ") + str(kid.name)], "dynasty", [id])
+		# пошук пари для неодруженого правителя
+		if r.spouse.is_empty() and int(r.age) >= 18 and (day + id) % 15 == 0 and rng.chance(0.25):
+			_seek_match(id, day, rng, true, {})
+		# дорослі діти — дипломатичний товар
+		for k in r.kids:
+			if int(k.age) >= 17 and int(k.get("wed", -1)) < 0 and (day + id * 3) % 20 == 0 and rng.chance(0.2):
+				_seek_match(id, day, rng, false, k)
+				break
+
+
+## Політичний шлюб: шукаємо державу з добрими відносинами, у якої є вільна пара (правитель чи дитина).
+func _seek_match(id: int, day: int, rng: Rng, ruler_self: bool, kid: Dictionary) -> void:
+	var me: Dictionary = family(id)
+	var want_f: bool = not (me.female if ruler_self else kid.female)
+	var cands: Array = []
+	for o in P.realms:
+		if o.dead or o.id == id or is_demon(o.id) or at_war(o.id, id) or relation(id, o.id) < -10:
+			continue
+		var orl := family(o.id)
+		if orl.spouse.is_empty() and bool(orl.female) == want_f and int(orl.age) >= 18 and ruler_self == false:
+			cands.append([o.id, "ruler", orl])
+		for k2 in orl.kids:
+			if int(k2.age) >= 17 and int(k2.get("wed", -1)) < 0 and bool(k2.female) == want_f:
+				cands.append([o.id, "kid", k2])
+	if cands.is_empty():
+		# шлюб із місцевою знаттю
+		if ruler_self and rng.chance(0.4):
+			me.spouse = _person(rng, want_f, maxi(18, int(me.age) + rng.rangei(-8, 4)))
+			log_event(day, "💐 %s одружується з місцевою шляхтянкою %s. Скромне весілля на 400 гостей." % [ruler_full(id), me.spouse.name] if want_f else "💐 %s бере за чоловіка місцевого шляхтича %s. Скромне весілля на 400 гостей." % [ruler_full(id), me.spouse.name], "dynasty", [id])
+		return
+	cands.sort_custom(func(a, b): return relation(id, a[0]) + realm_power(a[0]) * 0.002 > relation(id, b[0]) + realm_power(b[0]) * 0.002)
+	var c: Array = cands[0]
+	var oid: int = c[0]
+	var partner: Dictionary = c[2]
+	var who_a: String = ruler_full(id) if ruler_self else "%s %s з %s" % ["принцеса" if kid.female else "принц", kid.name, rname(id)]
+	var who_b: String = ruler_full(oid) if c[1] == "ruler" else "%s %s з %s" % ["принцеса" if partner.female else "принц", partner.name, rname(oid)]
+	if ruler_self:
+		me.spouse = {"name": partner.name, "female": partner.female, "age": partner.age, "from": oid, "wed": day}
+		partner.wed = id
+	elif c[1] == "ruler":
+		var orl2 := family(oid)
+		orl2.spouse = {"name": kid.name, "female": kid.female, "age": kid.age, "from": id, "wed": day}
+		kid.wed = oid
+	else:
+		kid.wed = oid
+		partner.wed = id
+	add_rel(id, oid, 35)
+	log_event(day, "💍 Політичний шлюб! %s і %s. Династії поріднилися, посли плачуть від розчулення." % [who_a, who_b], "dynasty", [id, oid])
+	if not st(id).alliances.has(oid) and st(id).alliances.size() < 3 and st(oid).alliances.size() < 3 and rng.chance(0.6):
+		make_alliance(id, oid, day)
+
+
+## Спадкоємець при зміні правителя: старша доросла дитина або регентство. Викликати до заміни ruler.
+## Повертає нового правителя ({} — якщо дітей немає) і, можливо, претендента-державу (claim).
+func succession(id: int, day: int, rng: Rng) -> Dictionary:
+	var r := family(id)
+	var adults: Array = r.kids.filter(func(k): return int(k.get("wed", -1)) < 0 or int(k.wed) == id)
+	adults.sort_custom(func(a, b): return int(a.age) > int(b.age))
+	if not adults.is_empty():
+		var k: Dictionary = adults[0]
+		var heir := make_ruler(rng, day)
+		heir.name = k.name
+		heir.female = k.female
+		heir.age = maxi(int(k.age), 14)
+		heir.number = int(r.number) + 1 if heir.name == r.name else 1
+		heir.kids = []
+		heir.spouse = {}
+		heir.regent = int(k.age) < 16
+		return {"heir": heir}
+	# без дітей — родичі через шлюб мають права на трон
+	var claim := -1
+	if not r.spouse.is_empty() and int(r.spouse.get("from", -1)) >= 0:
+		claim = int(r.spouse.from)
+	for o in P.realms:
+		if claim < 0 and not o.dead and o.id != id:
+			for k2 in family(o.id).kids:
+				if int(k2.get("wed", -1)) == id:
+					claim = o.id
+	return {"claim": claim}
+
+
+## Війна за спадщину: родичі через шлюб вимагають трон.
+func get_tree_safe_war(claim: int, id: int, day: int, rng: Rng) -> void:
+	var caps: Array = owned(id).filter(func(b): return b.type == "capital")
+	var tgt: int = int(caps[0].id) if not caps.is_empty() else -1
+	if declare_war(claim, id, day, rng, "права на трон через шлюб (спадщина)", tgt) != null:
+		log_event(day, "👑⚔️ Війна за спадщину! %s вважає, що трон %s тепер належить їхній родині." % [rname(claim), rname(id)], "war", [claim, id])
+
+
+## Двір: бенкети, турніри, змови, замахи, чвари братів і сестер.
+func _court_life(day: int, rng: Rng) -> void:
+	if day % 3 != 0:
+		return
+	for s in P.realms:
+		if s.dead or is_demon(s.id) or not rng.chance(0.02):
+			continue
+		var id: int = s.id
+		var r := family(id)
+		var roll := rng.next()
+		if roll < 0.25:
+			s.stability = minf(100.0, float(s.stability) + 4)
+			log_event(day, "🎉 %s влаштовує бенкет: %s. Стабільність росте разом з талією знаті." % [ruler_full(id), rng.pick(["на честь врожаю", "бо був вівторок", "на честь улюбленого коня", "щоб помиритися з тещею"])], "dynasty", [id])
+		elif roll < 0.45:
+			var champ: String = rng.pick(PERSON_M + PERSON_F)
+			log_event(day, "🏇 Лицарський турнір у %s! Переміг(ла) %s — і отримав(ла) вінок та розбитий ніс." % [rname(id), champ], "info", [id])
+		elif roll < 0.6:
+			s.stability = float(s.stability) - 6
+			log_event(day, "🗡️ Змова при дворі %s! Канцлер хотів отруїти %s, але переплутав келихи. Канцлер більше не канцлер." % [rname(id), r.name], "dynasty", [id])
+		elif roll < 0.72 and r.kids.size() >= 2:
+			var a: Dictionary = r.kids[0]
+			var b: Dictionary = r.kids[1]
+			log_event(day, "😤 У %s сваряться спадкоємці: %s і %s ділять корону, яку батьки ще носять." % [rname(id), a.name, b.name], "dynasty", [id])
+		elif roll < 0.85:
+			var ns: Array = compute_borders()[id].keys()
+			if not ns.is_empty():
+				var o: int = rng.pick(ns)
+				add_rel(id, o, 8)
+				log_event(day, "📜 Посли %s привезли до %s подарунки: %s. Відносини теплішають." % [rname(o), rname(id), rng.pick(["жирафу", "бочку меду", "портрет короля в повний зріст", "дракона (маленького)"])], "diplomacy", [id, o])
+		else:
+			s.gold = float(s.gold) - 80
+			log_event(day, "🏰 %s будує новий палац. Архітектор обіцяє «до зими». Не вказав, якої." % ruler_full(id), "economy", [id])
 
 
 ## Позиція армії/героя в клітинках (між двома вузлами).

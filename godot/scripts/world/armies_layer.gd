@@ -33,6 +33,8 @@ func _draw() -> void:
 	var vr: Rect2 = world.markers.view_rect.grow(cell * 6)
 	var t := Time.get_ticks_msec() / 1000.0
 	var day := int(pol.P.day)
+	# плавний рух між щоденними кроками: частка поточного дня × швидкість
+	var frac := clampf(fmod(float(Game.state.minutes), 1440.0) / 1440.0, 0.0, 1.0)
 	# битви останніх днів
 	for b in pol.P.battles:
 		if day - int(b.day) > 6:
@@ -47,7 +49,7 @@ func _draw() -> void:
 		draw_line(p + Vector2(u, -u), p + Vector2(-u, u), col, u * 0.22, true)
 	# армії
 	for a in pol.P.armies:
-		var pc := pol.moving_pos(int(a.node), a.path, float(a.prog))
+		var pc := pol.moving_pos(int(a.node), a.path, minf(0.999, float(a.prog) + frac * float(a.get("step", 0.0))))
 		var p := pc * cell
 		if not vr.has_point(p) or not _seen(pc):
 			continue
@@ -96,7 +98,7 @@ func _draw() -> void:
 	for h in pol.P.heroes:
 		if not h.alive:
 			continue
-		var pc := pol.moving_pos(int(h.node), h.path, float(h.prog))
+		var pc := pol.moving_pos(int(h.node), h.path, minf(0.999, float(h.prog) + frac * float(h.get("step", 0.0))))
 		pc += Vector2(0.9, -0.7)
 		var p := pc * cell
 		if not vr.has_point(p) or not _seen(pc):

@@ -2,9 +2,13 @@
 class_name Items
 extends RefCounted
 
-const SLOTS := ["weapon", "helmet", "armor", "gloves", "boots", "cloak", "trinket", "amulet"]
-const SLOT_NAME := {"weapon": "Зброя", "helmet": "Шолом", "armor": "Броня", "gloves": "Рукавиці", "boots": "Чоботи", "cloak": "Плащ", "trinket": "Перстень", "amulet": "Амулет"}
-const SLOT_ICON := {"weapon": "⚔️", "helmet": "🪖", "armor": "🛡️", "gloves": "🧤", "boots": "👢", "cloak": "🧣", "trinket": "💍", "amulet": "📿"}
+const SLOTS := ["weapon", "helmet", "armor", "gloves", "boots", "cloak", "trinket", "amulet", "backpack"]
+## Що випадає з монстрів і скринь (рюкзаки — рідко, окремо).
+const GEAR := ["weapon", "helmet", "armor", "gloves", "boots", "cloak", "trinket", "amulet"]
+const SLOT_NAME := {"weapon": "Зброя", "helmet": "Шолом", "armor": "Броня", "gloves": "Рукавиці", "boots": "Чоботи", "cloak": "Плащ", "trinket": "Перстень", "amulet": "Амулет", "backpack": "Рюкзак"}
+const SLOT_ICON := {"weapon": "⚔️", "helmet": "🪖", "armor": "🛡️", "gloves": "🧤", "boots": "👢", "cloak": "🧣", "trinket": "💍", "amulet": "📿", "backpack": "🎒"}
+## Рюкзаки за рідкістю: назва, місткість (+місць у сумці), ціна.
+const BACKPACKS := [["Полотняна торбинка", 4, 60], ["Шкіряний рюкзак", 8, 260], ["Рюкзак мандрівника", 12, 900], ["Гномський рюкзак-шафа", 18, 2600], ["Бездонна торба Люмі", 28, 8000]]
 const HELMETS := ["Шолом", "Капюшон", "Шапка-вушанка", "Корона (картонна)", "Бацинет", "Тюрбан мудреця"]
 const GLOVES := ["Рукавиці", "Латні рукавиці", "Мітенки", "Кастети-рукавички", "Рукавички чарівника"]
 const BOOTS := ["Чоботи", "Черевики", "Сандалі", "Чоботи-скороходи", "Капці (бойові)"]
@@ -55,7 +59,9 @@ static func make(cls: String, lvl: int, rarity: int = -1, slot: String = "") -> 
 	if rarity < 0:
 		rarity = roll_rarity()
 	if slot == "":
-		slot = SLOTS.pick_random()
+		slot = GEAR.pick_random() if randf() > 0.04 else "backpack"
+	if slot == "backpack":
+		return backpack(clampi(rarity, 0, BACKPACKS.size() - 1), lvl)
 	var mul: float = RARITY[rarity].mul
 	var base := 1.0 + (lvl - 1) * 0.14
 	var it := {"slot": slot, "rarity": rarity, "lvl": lvl, "atk": 0.0, "def": 0.0, "hp": 0.0, "mp": 0.0, "crit": 0.0, "speed": 0.0}
@@ -110,10 +116,16 @@ static func make(cls: String, lvl: int, rarity: int = -1, slot: String = "") -> 
 	return it
 
 
+static func backpack(tier: int, lvl: int = 1) -> Dictionary:
+	var B: Array = BACKPACKS[tier]
+	return {"slot": "backpack", "rarity": tier, "lvl": lvl, "atk": 0.0, "def": 0.0, "hp": 0.0, "mp": 0.0, "crit": 0.0, "speed": 0.0,
+		"bag": int(B[1]), "name": str(B[0]), "price": int(B[2])}
+
+
 static func power(it) -> float:
 	if it == null or not (it is Dictionary):
 		return 0.0
-	return float(it.get("atk", 0.0)) * 2.0 + float(it.get("def", 0.0)) * 2.2 + float(it.get("hp", 0.0)) * 0.25 + float(it.get("mp", 0.0)) * 0.15 + float(it.get("crit", 0.0)) * 300.0 + float(it.get("speed", 0.0)) * 400.0
+	return float(it.get("bag", 0)) * 6.0 + float(it.get("atk", 0.0)) * 2.0 + float(it.get("def", 0.0)) * 2.2 + float(it.get("hp", 0.0)) * 0.25 + float(it.get("mp", 0.0)) * 0.15 + float(it.get("crit", 0.0)) * 300.0 + float(it.get("speed", 0.0)) * 400.0
 
 
 static func describe(it: Dictionary) -> String:
@@ -130,6 +142,8 @@ static func describe(it: Dictionary) -> String:
 		parts.append("крит +%d%%" % int(round(float(it.crit) * 100)))
 	if float(it.get("speed", 0.0)) > 0:
 		parts.append("швидкість +%d%%" % int(round(float(it.speed) * 100)))
+	if int(it.get("bag", 0)) > 0:
+		parts.append("🎒 +%d місць у сумці" % int(it.bag))
 	return "%s · рів. %d · %s" % [RARITY[int(it.rarity)].name, int(it.lvl), ", ".join(PackedStringArray(parts))]
 
 
@@ -137,7 +151,7 @@ static func describe(it: Dictionary) -> String:
 static func compare(it: Dictionary, cur) -> String:
 	var c: Dictionary = cur if cur is Dictionary else {}
 	var parts: Array = []
-	for k in [["atk", "атака", 1.0, ""], ["def", "захист", 1.0, ""], ["hp", "❤", 1.0, ""], ["mp", "✦", 1.0, ""], ["crit", "крит", 100.0, "%"], ["speed", "швидкість", 100.0, "%"]]:
+	for k in [["atk", "атака", 1.0, ""], ["def", "захист", 1.0, ""], ["hp", "❤", 1.0, ""], ["mp", "✦", 1.0, ""], ["crit", "крит", 100.0, "%"], ["speed", "швидкість", 100.0, "%"], ["bag", "🎒 місць", 1.0, ""]]:
 		var d := (float(it.get(k[0], 0.0)) - float(c.get(k[0], 0.0))) * float(k[2])
 		var n := int(round(d))
 		if n != 0:

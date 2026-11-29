@@ -270,7 +270,7 @@ static func can_jewel(p: Dictionary, id: String) -> String:
 		return "Ювелірство %d рівня потрібне." % int(J.lvl)
 	if not has_all(p, J.need):
 		return "Бракує: %s." % need_text(J.need)
-	if p.bag.size() >= Player.BAG_MAX:
+	if p.bag.size() >= Player.bag_max(p):
 		return "Торба повна."
 	return ""
 

@@ -62,6 +62,7 @@ var boss_ref = null
 var floor_cleared := false
 var stats := {"kills": 0, "gold": 0, "xp": 0, "ore": {}, "dmg_dealt": 0.0, "cleared": false, "died": false, "items": []}
 var bot := false               # автотест: герой воює сам
+var hud = null                 # Hud — вікна героя прямо в підземеллі (I/B/O/U/J/Tab)
 var ally_hits := 0
 var _trail: Array = []         # слід героя (для союзників, щоб обходили стіни)
 var allies: Array = []         # легенди із загону: {id, name, icon, role, atk, sig, sig_mult, pos, cd, sig_cd}
@@ -85,6 +86,8 @@ func setup(dinfo: Dictionary) -> void:
 	info = dinfo
 	p = Player.ensure(Game.state)
 	theme_d = DungeonGen.theme_of("minecave" if info.kind == "mine" else info.dtype)
+	if str(info.get("ambush", {}).get("field", "")) != "":
+		theme_d = DungeonGen.THEMES["f_" + str(info.ambush.field)]
 	C = Player.cls(p)
 	skill_cd = []
 	skill_cd.resize(maxi(8, C.skills.size()))
@@ -109,6 +112,10 @@ func _ready() -> void:
 	add_child(fog_layer)
 	var cm := CanvasModulate.new()
 	cm.color = Color(0.42, 0.38, 0.55) if info.kind != "mine" else Color(0.45, 0.4, 0.4)
+	var open_air := str(info.get("ambush", {}).get("field", "")) != ""
+	if open_air:
+		# просто неба: світло як на мапі — день, сутінки чи ніч
+		cm.color = Game.daylight(Game.hour_of(Game.state.minutes))
 	add_child(cm)
 	light = PointLight2D.new()
 	var g := GradientTexture2D.new()
@@ -123,7 +130,7 @@ func _ready() -> void:
 	g.gradient = gr
 	light.texture = g
 	light.texture_scale = 1.3
-	light.energy = 1.1
+	light.energy = 1.1 if not open_air else 0.5
 	add_child(light)
 	cam = Camera2D.new()
 	cam.zoom = Vector2(1.6, 1.6)
@@ -559,12 +566,28 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_E, KEY_ENTER:
 				if not paused:
 					interact()
+			KEY_I, KEY_TAB:
+				_open_window("inv")
+			KEY_B:
+				_open_window("skills")
+			KEY_O:
+				_open_window("bestiary")
+			KEY_U:
+				_open_window("hearts")
+			KEY_J:
+				_open_window("quests")
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and not paused:
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
 			cast_slot(0)
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			cast_slot(4)
+
+
+func _open_window(tab: String) -> void:
+	if paused or hud == null:
+		return
+	hud.open_hero_tab(tab)
 
 
 func interact() -> void:
@@ -723,7 +746,7 @@ func _damage_enemy(e: Dictionary, dmg: float, knock: Vector2, crit: bool = false
 
 func _kill(e: Dictionary) -> void:
 	stats.kills += 1
-	for sm in Saga.note("kill", {"kind": str(e.kind)}):
+	for sm in Saga.note("kill", {"kind": str(e.kind), "boss": bool(e.boss)}):
 		_say(sm, 3.0)
 	if e.get("guard", false) and L.get("sealed", false):
 		L.sealed = false
@@ -1122,6 +1145,12 @@ func _slide(pos: Vector2, step: Vector2, r: float) -> Vector2:
 
 
 func _update_vision() -> void:
+	if L.has("field"):
+		# відкрите поле: видно все
+		visible_t.fill(1)
+		seen.fill(1)
+		fog_layer.queue_redraw()
+		return
 	visible_t.fill(0)
 	var c := _last_tile
 	var R := 9
@@ -1430,7 +1459,7 @@ func _update_ui() -> void:
 	_xp_bar.value = int(p.xp)
 	_stat.text = "Рів. %d · ❤ %d/%d · ✦ %d · 🧪 %d · 💧 %d" % [int(p.lvl), int(p.hp), int(Player.max_hp(p)), int(p.mp), int(p.potions), int(p.ethers)]
 	var alive := enemies.filter(func(e): return float(e.hp) > 0).size()
-	_cd_label.text = "Ворогів: %d · 🧪 R · 💧 2 · E — дія" % alive
+	_cd_label.text = "Ворогів: %d · 🧪 R · 💧 2 · E — дія · I — речі · J — квести" % alive
 	var sl: Array = Classes.slots(p)
 	var cdr := 1.0 - Origin.mul(p, "cdr")
 	for k in _skill_boxes.size():
@@ -1488,6 +1517,9 @@ class MapLayer extends Node2D:
 		var T: float = d.TILE
 		var fl: Color = d.theme_d.floor
 		var wl: Color = d.theme_d.wall
+		if L.has("field"):
+			_draw_field(L, T, fl, wl)
+			return
 		for y in L.h:
 			for x in L.w:
 				var t: int = L.tiles[y * L.w + x]
@@ -1534,6 +1566,89 @@ class MapLayer extends Node2D:
 			draw_rect(Rect2(cp, sz), Color("#8a5a2b") if not c.open else Color("#4a3320"))
 			draw_rect(Rect2(cp, Vector2(sz.x, sz.y * 0.35)), Color("#a8743a") if not c.open else Color("#2a1d12"))
 			draw_rect(Rect2(cp + Vector2(sz.x * 0.42, sz.y * 0.25), Vector2(sz.x * 0.16, sz.y * 0.3)), Color("#ffd36e"))
+
+
+	## Поле бою: трава/пісок/сніг без сітки, перешкоди — дерева, скелі, кактуси, вода, будинки.
+	func _draw_field(L: Dictionary, T: float, fl: Color, wl: Color) -> void:
+		var biome: String = L.field
+		draw_rect(Rect2(-T * 20, -T * 20, (L.w + 40) * T, (L.h + 40) * T), wl.darkened(0.25) if biome not in ["beach"] else Color("#2f6f99"))
+		for y in L.h:
+			for x in L.w:
+				var t: int = L.tiles[y * L.w + x]
+				var r := Rect2(x * T, y * T, T, T)
+				var h := absf(fmod(sin(x * 12.9898 + y * 78.233) * 43758.5453, 1.0))
+				if t == DungeonGen.Tile.FLOOR:
+					draw_rect(r.grow(0.5), fl.lightened(h * 0.07) if h > 0.5 else fl.darkened(h * 0.06))
+					if h > 0.86:
+						var c := r.get_center() + Vector2(h * 10 - 5, h * 6 - 3)
+						match biome:
+							"plains", "forest", "jungle", "hills", "steppe", "swamp":
+								draw_line(c, c + Vector2(-2, -6), fl.darkened(0.3), 1.5)
+								draw_line(c, c + Vector2(2, -7), fl.darkened(0.25), 1.5)
+								if h > 0.97:
+									draw_circle(c + Vector2(0, -7), 2.2, Color("#ffd6ec") if biome != "steppe" else Color("#ffe27a"))
+							"desert", "beach":
+								draw_circle(c, 1.5, fl.darkened(0.2))
+							"snow":
+								draw_circle(c, 2.0, Color(1, 1, 1, 0.8))
+							"town":
+								draw_rect(Rect2(r.position, Vector2(T, 1)), fl.darkened(0.15))
+		# перешкоди поверх (щоб крона перекривала сусідні клітинки)
+		for y in L.h:
+			for x in L.w:
+				if L.tiles[y * L.w + x] == DungeonGen.Tile.FLOOR:
+					continue
+				var near_floor := false
+				for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var q: Vector2i = Vector2i(x, y) + o
+					if q.x >= 0 and q.y >= 0 and q.x < L.w and q.y < L.h and L.tiles[q.y * L.w + q.x] == DungeonGen.Tile.FLOOR:
+						near_floor = true
+				if not near_floor and biome != "town":
+					continue
+				var c := Vector2(x + 0.5, y + 0.5) * T
+				var h := absf(fmod(sin(x * 7.13 + y * 3.71) * 9182.17, 1.0))
+				match biome:
+					"forest", "jungle", "plains", "hills", "steppe":
+						draw_rect(Rect2(c + Vector2(-3, -2), Vector2(6, 12)), Color("#5a3a24"))
+						var cr := T * (0.62 + h * 0.25)
+						var leaf := wl.lightened(0.1 + h * 0.15) if biome != "jungle" else Color("#2f8a44").lightened(h * 0.2)
+						draw_circle(c + Vector2(0, -T * 0.35), cr, leaf.darkened(0.25))
+						draw_circle(c + Vector2(-cr * 0.25, -T * 0.5), cr * 0.75, leaf)
+						draw_circle(c + Vector2(cr * 0.3, -T * 0.45), cr * 0.55, leaf.lightened(0.12))
+					"snow":
+						draw_rect(Rect2(c + Vector2(-2, 0), Vector2(4, 10)), Color("#5a3a24"))
+						for k in 3:
+							var w := T * (0.75 - k * 0.18)
+							var yy := -T * (0.1 + k * 0.38)
+							draw_colored_polygon(PackedVector2Array([c + Vector2(-w, yy + T * 0.3), c + Vector2(w, yy + T * 0.3), c + Vector2(0, yy - T * 0.4)]), Color("#3f6b5c").lightened(k * 0.06))
+							draw_line(c + Vector2(-w * 0.8, yy + T * 0.25), c + Vector2(w * 0.8, yy + T * 0.25), Color(1, 1, 1, 0.8), 2.0)
+					"desert":
+						if h > 0.5:
+							var cc := Color("#4f8a4a")
+							draw_rect(Rect2(c + Vector2(-4, -T * 0.7), Vector2(8, T * 1.1)), cc)
+							draw_rect(Rect2(c + Vector2(-11, -T * 0.35), Vector2(5, 10)), cc)
+							draw_rect(Rect2(c + Vector2(6, -T * 0.5), Vector2(5, 10)), cc)
+						else:
+							_rock(c, T * 0.6, wl)
+					"swamp", "beach":
+						draw_circle(c, T * 0.72, Color("#2f5d6b") if biome == "swamp" else Color("#3d7fa8"))
+						draw_arc(c, T * 0.5, 0.3, 1.6, 8, Color(1, 1, 1, 0.3), 1.5)
+					"town":
+						var below: bool = y + 1 < L.h and L.tiles[(y + 1) * L.w + x] == DungeonGen.Tile.FLOOR
+						draw_rect(Rect2(x * T, y * T, T, T), Color("#d9c7a5").darkened(h * 0.1))
+						draw_rect(Rect2(x * T, y * T, T, T * 0.45), Color("#9a3f35").darkened(h * 0.15))
+						if below:
+							draw_rect(Rect2(x * T + T * 0.35, y * T + T * 0.55, T * 0.3, T * 0.45), Color("#5a3a24"))
+					_:
+						_rock(c, T * (0.55 + h * 0.2), wl)
+		# вихід
+		var s: Vector2 = (Vector2(L.start) + Vector2(0.5, 0.5)) * T
+		draw_arc(s, T * 0.6, 0, TAU, 32, Color(0.5, 0.9, 1.0, 0.9), 3.0, true)
+		draw_string(Game.ui_font, s + Vector2(-T * 1.2, -T * 0.9), "Відступ", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.7, 0.95, 1))
+
+	func _rock(c: Vector2, r: float, col: Color) -> void:
+		draw_colored_polygon(PackedVector2Array([c + Vector2(-r, r * 0.4), c + Vector2(-r * 0.7, -r * 0.5), c + Vector2(0, -r * 0.8), c + Vector2(r * 0.8, -r * 0.3), c + Vector2(r, r * 0.4)]), col)
+		draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.7, -r * 0.5), c + Vector2(0, -r * 0.8), c + Vector2(r * 0.1, -r * 0.1)]), col.lightened(0.25))
 
 
 ## Вороги, снаряди, ефекти, лут.

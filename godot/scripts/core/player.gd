@@ -18,7 +18,39 @@ static func fresh() -> Dictionary:
 		"gear": {}, "bag": [], "race": "human", "gender": "m", "bless": ""}
 
 
-const BAG_MAX := 24
+const BAG_MAX := 22  # база; повна місткість — bag_max(p)
+## Транспорт везе сідельні сумки: + місць у сумці за найкращу тварину в стайні.
+const MOUNT_BAG := {"capybara": 4, "pony": 6, "horse": 8, "warhorse": 10, "unicorn": 14}
+
+
+## Місткість сумки: база + сила (1 місце за 2 очки 💪) + рюкзак + тварина (+ корабель — трюм).
+static func bag_max(p: Dictionary) -> int:
+	var n := BAG_MAX
+	var st = p.get("stats", {})
+	if st is Dictionary:
+		n += int(st.get("str", 0)) / 2
+	var bp = p.get("gear", {}).get("backpack")
+	if bp is Dictionary:
+		n += int(bp.get("bag", 0))
+	var best := 0
+	var owned = Travel.st().get("mounts", [])
+	if owned is Array:
+		for m in owned:
+			best = maxi(best, int(MOUNT_BAG.get(str(m), 0)))
+	best = maxi(best, int(MOUNT_BAG.get(str(Travel.st().get("mount", "")), 0)))
+	n += best
+	if Travel.has_ship():
+		n += 6
+	return n
+
+
+## Розклад місткості для підказки.
+static func bag_parts(p: Dictionary) -> String:
+	var st = p.get("stats", {})
+	var s := int(st.get("str", 0)) / 2 if st is Dictionary else 0
+	var bp = p.get("gear", {}).get("backpack")
+	var b := int(bp.get("bag", 0)) if bp is Dictionary else 0
+	return "база %d · 💪 сила +%d · 🎒 рюкзак +%d · 🐴 транспорт і трюм +%d" % [BAG_MAX, s, b, bag_max(p) - BAG_MAX - s - b]
 
 
 static func ensure(state: Dictionary) -> Dictionary:
@@ -85,7 +117,7 @@ static func crit(p: Dictionary) -> float:
 
 ## Додає річ у торбу. false — торба повна.
 static func give_item(p: Dictionary, it: Dictionary) -> bool:
-	if p.bag.size() >= BAG_MAX:
+	if p.bag.size() >= bag_max(p):
 		return false
 	p.bag.append(it)
 	return true
@@ -107,7 +139,7 @@ static func unequip(p: Dictionary, slot: String) -> bool:
 	var it = p.gear.get(slot)
 	if not (it is Dictionary):
 		return true
-	if p.bag.size() >= BAG_MAX:
+	if p.bag.size() >= bag_max(p):
 		return false
 	p.bag.append(it)
 	p.gear[slot] = null

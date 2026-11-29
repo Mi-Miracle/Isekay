@@ -266,7 +266,7 @@ static func forge(ore: String, slot: String) -> Dictionary:
 	var F: Dictionary = FORGE[ore]
 	if int(p.ore.get(ore, 0)) < int(F.need):
 		return {"err": "Потрібно %s ×%d." % [Player.ORES[ore].name, int(F.need)]}
-	if p.bag.size() >= Player.BAG_MAX:
+	if p.bag.size() >= Player.bag_max(p):
 		return {"err": "Торба повна."}
 	p.ore[ore] = int(p.ore[ore]) - int(F.need)
 	var sl := prof_lvl("smith")

@@ -216,14 +216,20 @@ func _advance(first := false) -> void:
 		return
 	var pool: Array = []
 	pool = _variants(name)
+	var ext: Array = []
 	if name == "title":
-		# меню: базова тема + menu* + усі треки автора/гравця впереміш
-		pool += _menu.map(func(x): return "file:" + x)
-		pool += _custom.map(func(x): return "file:" + x)
-		pool += _radio_ready.map(func(x): return "file:" + x)
+		# меню: базова тема + menu* + усі треки автора/гравця
+		ext += _menu.map(func(x): return "file:" + x)
+		ext += _custom.map(func(x): return "file:" + x)
+		ext += _radio_ready.map(func(x): return "file:" + x)
 	elif name in AMBIENT:
-		pool += _custom.map(func(x): return "file:" + x)
-		pool += _radio_ready.map(func(x): return "file:" + x)
+		ext += _custom.map(func(x): return "file:" + x)
+		ext += _radio_ready.map(func(x): return "file:" + x)
+	# v0.29: треки автора — інколи, а не постійно. Шанс з налаштувань, двічі поспіль — ніколи.
+	if not ext.is_empty():
+		var ch := float(Game.settings.get("custom_music_chance", 0.3))
+		if pool.is_empty() or (not _playing_custom and randf() < ch) or _force_pick.begins_with("file:"):
+			pool = ext
 	if pool.is_empty():
 		return
 	var pool_n := pool.size()
@@ -251,7 +257,8 @@ func _advance(first := false) -> void:
 		st = _load(MUSIC_DIR + pick + ".ogg")
 		var extra := _custom.size() + _radio_ready.size()
 		var many := _variants(name).size() + (extra if name in AMBIENT else 0) + (extra + _menu.size() if name == "title" else 0) > 1
-		_next_t = maxf(75.0, st.get_length() * 2.0) if many else -1.0
+		# вбудована мелодія звучить кілька повторів, далі — нова (і з шансом трек автора)
+		_next_t = maxf(90.0, st.get_length() * 3.0) if many else -1.0
 	_playing_custom = custom
 	if pick.begins_with("file:" + RADIO_DIR):
 		_radio_heard = true

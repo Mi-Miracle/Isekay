@@ -31,7 +31,26 @@ const THEMES := {
 	"minecave": {"floor": Color("#5a4b3e"), "wall": Color("#2a211a"), "tint": Color.WHITE},
 	"arena": {"floor": Color("#a08660"), "wall": Color("#4a3a52"), "tint": Color.WHITE},
 	"deck": {"floor": Color("#7a5634"), "wall": Color("#103452"), "tint": Color.WHITE},
+	# v0.29: бої просто неба — за місцевістю, де героя застали
+	"f_plains": {"floor": Color("#6f9a4e"), "wall": Color("#4b6b34"), "tint": Color.WHITE, "field": "plains"},
+	"f_steppe": {"floor": Color("#a59a5a"), "wall": Color("#7a6d3c"), "tint": Color.WHITE, "field": "steppe"},
+	"f_forest": {"floor": Color("#4f7a3e"), "wall": Color("#2c4a24"), "tint": Color.WHITE, "field": "forest"},
+	"f_hills": {"floor": Color("#7f8a52"), "wall": Color("#6b6459"), "tint": Color.WHITE, "field": "hills"},
+	"f_mountain": {"floor": Color("#7a7468"), "wall": Color("#4d4740"), "tint": Color.WHITE, "field": "mountain"},
+	"f_desert": {"floor": Color("#d4b673"), "wall": Color("#a5844a"), "tint": Color.WHITE, "field": "desert"},
+	"f_snow": {"floor": Color("#dfe8ef"), "wall": Color("#8fa4b5"), "tint": Color("#e6f2ff"), "field": "snow"},
+	"f_swamp": {"floor": Color("#55663e"), "wall": Color("#2f4a44"), "tint": Color.WHITE, "field": "swamp"},
+	"f_ash": {"floor": Color("#5a4a46"), "wall": Color("#2d2220"), "tint": Color("#ffc0a0"), "field": "ash"},
+	"f_jungle": {"floor": Color("#3f7a44"), "wall": Color("#1f4a2a"), "tint": Color.WHITE, "field": "jungle"},
+	"f_beach": {"floor": Color("#e2cf96"), "wall": Color("#3d7fa8"), "tint": Color.WHITE, "field": "beach"},
+	"f_town": {"floor": Color("#9a8a72"), "wall": Color("#7a4a3a"), "tint": Color.WHITE, "field": "town"},
 }
+
+## Місцевість мапи (Defs.T) → біом поля бою.
+const FIELD_OF_TERRAIN := ["beach", "beach", "beach", "plains", "forest", "hills", "mountain", "mountain", "desert", "snow", "swamp", "ash", "jungle"]
+## Щільність перешкод і їхня форма (розмір плями).
+const FIELD_DENS := {"plains": [0.012, 1], "steppe": [0.006, 1], "forest": [0.06, 2], "hills": [0.02, 2], "mountain": [0.045, 3], "desert": [0.01, 1],
+	"snow": [0.02, 2], "swamp": [0.03, 3], "ash": [0.025, 2], "jungle": [0.075, 2], "beach": [0.01, 2], "town": [0.0, 0]}
 
 const MONSTERS := {
 	"slime": {"name": "Слиз", "hp": 30, "atk": 7, "speed": 55, "ai": "melee", "size": 0.9, "xp": 8},
@@ -59,6 +78,8 @@ const BOSS_TITLES := ["Король", "Володар", "Древній", "Жа�
 static func theme_of(dtype: String) -> Dictionary:
 	if THEMES.has(dtype):
 		return THEMES[dtype]
+	if THEMES.has("f_" + dtype):
+		return THEMES["f_" + dtype]
 	if dtype in ["sunken", "pirate"]:
 		return THEMES.slime
 	if dtype in ["tower", "ruins"]:
@@ -75,6 +96,8 @@ static func generate(seed_v: int, opts: Dictionary) -> Dictionary:
 		_caves(L, rng)
 	elif opts.get("ambush", {}).get("deck", false):
 		_deck(L)
+	elif str(opts.get("ambush", {}).get("field", "")) != "":
+		_field(L, rng, str(opts.ambush.field))
 	elif opts.get("ambush", {}).get("arena", false):
 		_arena(L)
 	else:
@@ -182,6 +205,45 @@ static func _carve(L: Dictionary, r: Rect2i) -> void:
 		for x in range(r.position.x, r.end.x):
 			if x > 0 and y > 0 and x < W - 1 and y < H - 1:
 				L.tiles[y * W + x] = Tile.FLOOR
+
+
+## Поле бою просто неба: майже вся мапа відкрита, по краях і всередині — дерева, скелі, кактуси,
+## калюжі чи будинки (місто). Стіни-перешкоди малюються за біомом (dungeon.MapLayer).
+static func _field(L: Dictionary, rng: Rng, biome: String) -> void:
+	L.field = biome
+	var x0 := 6
+	var y0 := 6
+	var x1 := W - 6
+	var y1 := H - 6
+	# рвані краї: органічна галявина
+	for y in range(y0, y1):
+		for x in range(x0, x1):
+			var edge := mini(mini(x - x0, x1 - 1 - x), mini(y - y0, y1 - 1 - y))
+			if edge > 1 or rng.chance(0.55):
+				L.tiles[y * W + x] = Tile.FLOOR
+	L.start = Vector2i(x0 + 4, H / 2)
+	L.far = Vector2i(x1 - 6, H / 2)
+	L.rooms = [Rect2i(x0, y0, x1 - x0, y1 - y0)]
+	if biome == "town":
+		# квартали: будинки 3×2 рядами вздовж вулиць
+		for by in range(y0 + 2, y1 - 3, 6):
+			for bx in range(x0 + 9, x1 - 9, 7):
+				if rng.chance(0.75) and absi(by + 1 - H / 2) > 2:
+					for dy in 2:
+						for dx in 3:
+							L.tiles[(by + dy) * W + bx + dx] = Tile.WALL
+		return
+	var D: Array = FIELD_DENS.get(biome, [0.02, 1])
+	var n := int((x1 - x0) * (y1 - y0) * float(D[0]))
+	for i in n:
+		var c := Vector2i(rng.rangei(x0 + 1, x1 - 2), rng.rangei(y0 + 1, y1 - 2))
+		if Vector2(c).distance_to(Vector2(L.start)) < 5 or Vector2(c).distance_to(Vector2(L.far)) < 4:
+			continue
+		var sz: int = D[1]
+		for k in sz * 2:
+			var o := c + Vector2i(rng.rangei(-sz + 1, sz - 1), rng.rangei(-sz + 1, sz - 1)) if sz > 1 else c
+			if o.x > x0 and o.y > y0 and o.x < x1 - 1 and o.y < y1 - 1:
+				L.tiles[o.y * W + o.x] = Tile.WALL
 
 
 ## Арена Колізею: одна велика зала, герой ліворуч, суперник праворуч.

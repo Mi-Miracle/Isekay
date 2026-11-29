@@ -216,7 +216,8 @@ static func tick_heroes(pol: Politics, day: int, rng: Rng) -> void:
 			for e in adj[int(h.node)]:
 				if e.to == nxt:
 					cost = e.cost
-			h.prog = float(h.prog) + 1.0 / maxf(1.0, roundf(cost / 8.0))
+			h.step = 1.0 / maxf(1.0, roundf(cost / 8.0))
+			h.prog = float(h.prog) + float(h.step)
 			if h.prog >= 1.0:
 				h.node = nxt
 				h.path.pop_front()

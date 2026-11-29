@@ -461,6 +461,9 @@ func _process(delta: float) -> void:
 	if not _ready_done:
 		return
 	_move_hero(delta)
+	# v0.29: світ живе сам — час іде, навіть коли герой стоїть (королівства, армії, герої, демони)
+	if not hero.moving and not Game.selftest:
+		Game.state.minutes = float(Game.state.minutes) + delta * float(Game.settings.get("time_flow", 8.0))
 	cam.position = hero.position
 	var z := cam.zoom.x
 	z = lerpf(z, _zoom_target, minf(1.0, delta * 10.0))
@@ -734,9 +737,37 @@ func enter_town(b: Dictionary) -> void:
 			get_tree().create_timer(1.5).timeout.connect(func(): if town != null and not hud.is_modal(): hud.open_event(tev))
 
 
+## v0.29: власні локації — подвір'я дому й свої землі. Виходиш — повертаєшся в поселення.
+func enter_place(b: Dictionary, m: String) -> void:
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+	hud.close_overlay()
+	town = Town.new()
+	town.setup(self, b, m)
+	town.finished.connect(_on_town_done)
+	visible = false
+	_lab_cl.visible = false
+	set_process(false)
+	hud.set_town_mode(true)
+	get_tree().root.add_child(town)
+	if m == "home":
+		hud.banner("🏠 " + Estate.HOUSE_LEVELS[int(Estate.house().lvl)].name, "Вдома! Дім — спати й керувати, прибудови — ремесла, город — грядки.")
+	else:
+		var L := Estate.land()
+		hud.banner("🏰 %s «%s»" % [Estate.LAND_TIERS[int(L.tier)].name, L.name], "Жителів: %d. Садиба — казна, будівництво й поселенці." % int(L.pop))
+
+
 func _on_town_done() -> void:
+	var back: Dictionary = {}
+	if town != null and town.mode != "town":
+		back = town.b
 	town.queue_free()
 	town = null
+	if not back.is_empty():
+		enter_town.call_deferred(back)
+		return
 	visible = true
 	_lab_cl.visible = true
 	set_process(true)
@@ -757,6 +788,7 @@ func enter_dungeon(dinfo: Dictionary) -> void:
 	dungeon = Dungeon.new()
 	dungeon.setup(dinfo)
 	dungeon.bot = Game.selftest
+	dungeon.hud = hud
 	dungeon.finished.connect(_on_dungeon_done.bind(dinfo))
 	visible = false
 	hud.visible = false
@@ -845,6 +877,7 @@ func _on_dungeon_done(st: Dictionary, dinfo: Dictionary) -> void:
 		if fxx.has("roam"):
 			if st.cleared:
 				Roamers.remove(int(fxx.roam))
+				Saga._bump_total("roam")
 				hud.banner("Зграю розбито!", "Монстри розбіглися по кущах. Ті, що вціліли, розкажуть онукам.")
 			else:
 				Roamers.calm(int(fxx.roam))
@@ -1079,7 +1112,28 @@ func start_chapter_fight(id: String) -> void:
 ## Бій із події: арена-засідка; fx — нагорода, яка дістанеться після перемоги.
 func start_ambush(fight: Dictionary, fx: Dictionary) -> void:
 	_ambush_fx = fx
-	enter_dungeon(Events.ambush_info(fight, wd))
+	var info := Events.ambush_info(fight, wd)
+	# v0.29: бій просто неба — поле за місцевістю, де героя застали (море — палуба, як і раніше)
+	if not info.ambush.get("deck", false) and not fight.get("indoor", false):
+		info.ambush.field = field_biome(Vector2i(hero_cell()))
+		info.name = "%s · %s" % [info.name, FIELD_NAMES.get(info.ambush.field, "")]
+	enter_dungeon(info)
+
+
+const FIELD_NAMES := {"plains": "рівнина", "steppe": "степ", "forest": "ліс", "hills": "пагорби", "mountain": "гори", "desert": "пустеля", "snow": "сніги",
+	"swamp": "болото", "ash": "попелища", "jungle": "джунглі", "beach": "узбережжя", "town": "вулиці міста"}
+
+
+## Біом поля бою під клітинкою: місцевість мапи; поруч із поселенням — вулиці міста; рівнина далеко від доріг на півдні — степ.
+func field_biome(c: Vector2i) -> String:
+	for b in wd.baronies:
+		if absf(b.x - c.x) <= 1.5 and absf(b.y - c.y) <= 1.5 and not Defs.SETTLEMENT[b.type].services.is_empty():
+			return "town"
+	var t := wd.terrain_at(c)
+	var bi: String = DungeonGen.FIELD_OF_TERRAIN[clampi(t, 0, DungeonGen.FIELD_OF_TERRAIN.size() - 1)]
+	if bi == "plains" and (wd.cont[c.y * Defs.W + c.x] % 3 == 1 or c.y > Defs.H * 0.7):
+		bi = "steppe"
+	return bi
 
 
 # ---------------------------------------------------------------- Twitch
@@ -1768,6 +1822,7 @@ func _selftest() -> void:
 	Selftest.shot(self, "21f_bestiary")
 	hud.close_overlay()
 	await _selftest_v28(tree, pl2)
+	await _selftest_v29(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2526,14 +2581,16 @@ func _selftest_v28(tree: SceneTree, pl: Dictionary) -> void:
 	var r1 := Saga.ready(pl)
 	var done1 := Saga.complete(pl)
 	# швидко до Печаті
-	Saga.st().ch = 3
+	for ci in Saga.CHAPTERS.size():
+		if Saga.CHAPTERS[ci].id == "seal":
+			Saga.st().ch = ci
 	var C3 := Saga.pending(pl)
 	saga_accept()
 	var shards: Array = Saga.st().shards
-	var sr := Saga.on_dungeon_cleared(int(shards[0]), false) if shards.size() == 3 else {}
-	var attack := Saga.take_lord_attack()
 	var goals := Nav.goals(wd)
 	var has_main: bool = goals.any(func(g): return g.get("main", false))
+	var sr := Saga.on_dungeon_cleared(int(shards[0]), false) if shards.size() == 3 else {}
+	var attack := Saga.take_lord_attack()
 	# прохання містян
 	var town_b: Dictionary = bt[0]
 	var board := Saga.board(wd, town_b, pl)
@@ -2619,3 +2676,111 @@ func _selftest_v28(tree: SceneTree, pl: Dictionary) -> void:
 	Game.state.erase("saga")
 	Roamers.st().list = []
 	pl.lvl = lv0
+
+
+## v0.29: музика автора інколи, вікна в підземеллі, поле бою за місцевістю, дім-локація, сумка й рюкзаки,
+## 50+ розділів сюжету, родини правителів і політичні шлюби, час іде сам.
+func _selftest_v29(tree: SceneTree, pl: Dictionary) -> void:
+	# сумка
+	var bm0 := Player.bag_max(pl)
+	var old_bp = pl.gear.get("backpack")
+	pl.gear.backpack = Items.backpack(2, int(pl.lvl))
+	var bm1 := Player.bag_max(pl)
+	var drops_bp := 0
+	for i in 400:
+		if str(Items.make("swordsman", 5).slot) == "backpack":
+			drops_bp += 1
+	# поле бою за місцевістю + вікно героя прямо в бою
+	var bi := field_biome(Vector2i(hero_cell()))
+	pl.hp = Player.max_hp(pl)
+	start_ambush({"key": "wolf", "name": "Вовча зграя", "n": 3}, {})
+	await tree.create_timer(0.9).timeout
+	var field_ok: bool = dungeon != null and dungeon.L.has("field")
+	if dungeon != null:
+		Selftest.shot(dungeon, "29a_field_" + bi)
+	hud.open_inventory()
+	await tree.create_timer(0.4).timeout
+	var dlg_ok: bool = hud.is_modal() and tree.paused
+	if dungeon != null:
+		Selftest.shot(dungeon, "29b_inventory_in_battle")
+	hud.close_overlay()
+	var t_end := Time.get_ticks_msec() + 40000
+	while dungeon != null and Time.get_ticks_msec() < t_end:
+		await tree.process_frame
+	if dungeon != null:
+		dungeon.leave(false)
+		while dungeon != null:
+			await tree.process_frame
+	# інші біоми — генерація поля
+	var biomes_ok := true
+	for b2 in ["forest", "desert", "snow", "town", "swamp", "steppe", "mountain", "beach"]:
+		var L2 := DungeonGen.generate(77, {"kind": "dungeon", "dtype": "goblin", "floor": 1, "floors": 1, "level": 5, "ambush": {"n": 3, "boss_kind": "wolf", "field": b2}})
+		biomes_ok = biomes_ok and str(L2.get("field", "")) == b2 and L2.spawns.size() >= 1
+	# дім як локація
+	var tb: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Маєтки"))[0]
+	var had_house := not Estate.house().is_empty()
+	if not had_house:
+		Game.state.house = {"barony": int(tb.id), "lvl": 2, "annex": ["workshop", "lab"], "plots": [], "stash": [], "slept": -1}
+	var hb: Dictionary = wd.baronies[int(Estate.house().barony)]
+	enter_place(hb, "home")
+	await tree.create_timer(0.8).timeout
+	var home_ok: bool = town != null and town.mode == "home" and town.buildings.size() >= 3
+	Selftest.shot(town if town != null else self, "29c_home")
+	var land_ok := true
+	if not Estate.land().is_empty():
+		enter_place(wd.baronies[int(Estate.land().barony)], "land")
+		await tree.create_timer(0.8).timeout
+		land_ok = town != null and town.mode == "land"
+		Selftest.shot(town if town != null else self, "29d_land")
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+		visible = true
+		_lab_cl.visible = true
+		set_process(true)
+		hud.set_town_mode(false)
+		cam.make_current()
+	if not had_house:
+		Game.state.erase("house")
+	if old_bp is Dictionary:
+		pl.gear.backpack = old_bp
+	else:
+		pl.gear.backpack = null
+	# сюжет 50+
+	var types_ok := true
+	for C in Saga.CHAPTERS:
+		for g in C.goals:
+			Saga.value(g, pl)
+			types_ok = types_ok and Saga.hint(g, pl) != ""
+	Selftest.step("v29_battle_home_bag", field_ok and dlg_ok and biomes_ok and home_ok and land_ok and bm1 == bm0 + 12 and drops_bp > 0 and drops_bp < 40,
+		"поле «%s»: %s · вікно в бою: %s · біоми: %s · дім: %s · землі: %s · сумка %d → %d з рюкзаком · рюкзаків у луті %d/400" % [bi, field_ok, dlg_ok, biomes_ok, home_ok, land_ok, bm0, bm1, drops_bp])
+	# живий світ: родини правителів, шлюби, двір
+	var fam_n := 0
+	var kids_n := 0
+	for S in pol.P.realms:
+		if S.dead or pol.is_demon(S.id):
+			continue
+		var f := pol.family(S.id)
+		if not f.spouse.is_empty():
+			fam_n += 1
+		kids_n += f.kids.size()
+	var d0 := int(pol.P.day)
+	for k in 200:
+		pol.tick(d0 + 1 + k)
+	var wed := 0
+	var births := 0
+	for e in pol.P.chronicle:
+		var tx := str(e.get("text", "")) if e is Dictionary else str(e)
+		if tx.contains("Політичний шлюб") or tx.contains("одружується") or tx.contains("бере за чоловіка"):
+			wed += 1
+		if tx.contains("поповнення"):
+			births += 1
+	Game.state.day_ticked = int(pol.P.day)
+	Game.state.minutes = float(pol.P.day) * 1440.0 + 12 * 60.0
+	hud.open_kingdoms()
+	await tree.create_timer(0.5).timeout
+	Selftest.shot(self, "29e_kingdom_family")
+	hud.close_overlay()
+	Selftest.step("v29_world", fam_n > 0 and kids_n > 0 and Saga.CHAPTERS.size() >= 50 and types_ok,
+		"подружжя у %d правителів, дітей %d · за 200 днів: шлюбів %d, народжень %d · розділів сюжету %d · підказки для всіх цілей: %s" % [fam_n, kids_n, wed, births, Saga.CHAPTERS.size(), types_ok])
