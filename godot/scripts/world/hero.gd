@@ -6,6 +6,7 @@ var moving := false
 var running := false
 ## Колір верхової тварини (прозорий — іде пішки).
 var mount := Color.TRANSPARENT
+var boat := false
 var facing := 1.0
 var cell := 16.0
 var _walk_t := 0.0
@@ -63,7 +64,9 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO)
 		return
 	var lift := 0.0
-	if mount.a > 0.0:
+	if boat:
+		lift = _draw_boat(s, t)
+	elif mount.a > 0.0:
 		lift = _draw_mount(s, bob)
 	# аніме-арт: покачування під час ходьби, легкий нахил при бігу, «дихання» на місці
 	var h := 30.0 * s
@@ -109,3 +112,24 @@ func _draw_mount(s: float, bob: float) -> float:
 		draw_line(Vector2(10.5 * s, -15.5 * s), Vector2(12.5 * s, -19.0 * s), Color("#ffe27a"), 1.0 * s, true)
 	draw_set_transform(Vector2.ZERO)
 	return 9.0 * s
+
+
+## v0.39: власний корабель під героєм під час вільного плавання.
+func _draw_boat(s: float, t: float) -> float:
+	draw_set_transform(Vector2.ZERO)
+	var rock := sin(t * 1.8) * 1.2 * s
+	var f := facing
+	# кільватер
+	if moving:
+		for i in 3:
+			var wx := -f * (12.0 + i * 6.0) * s
+			draw_arc(Vector2(wx, 3.0 * s), (3.0 + i * 2.0) * s, 0.3, PI - 0.3, 10, Color(1, 1, 1, 0.45 - i * 0.12), 1.2 * s, true)
+	var hull := PackedVector2Array([Vector2(-14 * s, -3 * s + rock), Vector2(14 * s, -3 * s - rock), Vector2(10 * s, 4 * s), Vector2(-10 * s, 4 * s)])
+	draw_colored_polygon(hull, Color("#7a4a2a"))
+	draw_line(Vector2(-14 * s, -3 * s + rock), Vector2(14 * s, -3 * s - rock), Color("#c89060"), 1.5 * s, true)
+	# щогла й вітрило-сакура
+	draw_line(Vector2(0, -3 * s), Vector2(0, -34 * s), Color("#5a3418"), 1.6 * s, true)
+	var bill := sin(t * 2.4) * 2.0 * s
+	draw_colored_polygon(PackedVector2Array([Vector2(1 * s, -32 * s), Vector2(1 * s, -12 * s), Vector2(f * 13 * s + bill, -16 * s)]), Color("#ffe6f2"))
+	draw_line(Vector2(0, -34 * s), Vector2(-f * 6 * s, -31 * s), Color("#ff6fa8"), 1.6 * s, true)
+	return 4.0 * s

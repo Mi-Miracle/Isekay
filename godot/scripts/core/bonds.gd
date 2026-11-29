@@ -31,7 +31,18 @@ static func st() -> Dictionary:
 	var pl = Game.state.get("player")
 	if pl is Dictionary and pl.has("gender"):
 		s.gender = "f" if str(pl.gender) == "f" else "m"
+	# v0.39: героєві — лише супутниці, героїні — лише супутники; слиз Бульк — обом
+	if s.party.any(func(id): return not _ok_for(str(id), str(s.gender))):
+		s.party = s.party.filter(func(id): return _ok_for(str(id), str(s.gender)))
 	return s
+
+
+static func _ok_for(id: String, g: String) -> bool:
+	return id == "bulk" or str(L(id).get("gender", "f")) != g
+
+
+static func allowed(id: String) -> bool:
+	return _ok_for(id, str(st().gender))
 
 
 static func L(id: String) -> Dictionary:
@@ -86,7 +97,7 @@ static func candidates(when: String, stype: String = "") -> Array:
 		var X: Dictionary = L(id)
 		if s.legends.has(id):
 			continue
-		if X.get("only", "") != "" and X.only != str(s.gender):
+		if not allowed(id):
 			continue
 		var M: Dictionary = X.meet
 		if M.when != when or int(p.lvl) < int(M.get("minLvl", 1)):
@@ -97,7 +108,7 @@ static func candidates(when: String, stype: String = "") -> Array:
 	return out
 
 
-## Кидок зустрічі. Героїням частіше трапляються хлопці, героям — дівчата. Повертає id або "".
+## Кидок зустрічі (v0.39: героям — лише дівчата, героїням — лише хлопці, Бульк — обом). Повертає id або "".
 static func roll_meet(when: String, stype: String = "", rng: RandomNumberGenerator = null) -> String:
 	var c := candidates(when, stype)
 	if c.is_empty():
@@ -135,6 +146,8 @@ static func join(id: String) -> String:
 		return "Ви ще не знайомі."
 	if s.party.has(id):
 		return "Вже в загоні."
+	if not allowed(id):
+		return "%s лише махає рукою: «Давай просто дружити»." % L(id).get("name", "Легенда")
 	if s.party.size() >= party_cap():
 		return "Загін повний (до %d). Більше місць — з рангом гільдії D і B та з рівнями клану." % party_cap()
 	s.party.append(id)

@@ -416,28 +416,55 @@ static func _holds(h: Hud, c: VBoxContainer) -> void:
 			if not h._err(Holdings.upgrade(hh)):
 				open(h, "holds"), int(hd.lvl) >= 5, 14)
 	var lv := card(c, GOLD.darkened(0.4))
-	head(lv, "🎁 Знахідки авантюристів (%d/30)" % s.loot.size())
+	head(lv, "📦 Склади поселень — сюди авантюристи носять знахідки (місця ∞)")
 	var lr := row(lv)
-	var au := btn(lr, "Автопродаж у місті: %s" % ("так" if bool(s.auto_sell) else "ні"), func():
+	var au := btn(lr, "Автопродаж знахідок: %s" % ("так" if bool(s.auto_sell) else "ні"), func():
 		s.auto_sell = not bool(s.auto_sell)
 		open(h, "holds"), false, 14)
 	au.toggle_mode = true
 	au.button_pressed = bool(s.auto_sell)
-	btn(lr, "💰 Продати все", func():
-		h.toast("Продано знахідок на %d 💰." % Holdings.sell_loot(), GOLD)
-		open(h, "holds"), s.loot.is_empty(), 14)
 	var p := Player.ensure(Game.state)
-	for i in s.loot.size():
-		var it: Dictionary = s.loot[i]
-		var r2 := row(lv)
-		lbl(r2, "%s (рів. %d) · %d 💰" % [str(it.get("name", "річ")), int(it.get("lvl", 1)), int(int(it.get("price", 50)) * 0.6)], 14).custom_minimum_size.x = 700
-		var ii: int = i
-		btn(r2, "🎒 У сумку", func():
-			if Player.give_item(p, s.loot[ii]):
-				s.loot.remove_at(ii)
-			else:
-				h._err("Сумка повна.")
+	var any := false
+	for tw in Domain.towns():
+		var wh: Array = Domain.warehouse(tw)
+		if wh.is_empty():
+			continue
+		any = true
+		var tr := row(lv)
+		lbl(tr, "🏘️ «%s» — %d речей" % [tw.name, wh.size()], 15, GOLD).custom_minimum_size.x = 520
+		btn(tr, "💰 Продати все (%d 💰)" % wh.reduce(func(acc, it): return acc + int(int(it.get("price", 50)) * 0.6), 0), func():
+			var g := 0
+			for it in wh:
+				g += int(int(it.get("price", 50)) * 0.6)
+			wh.clear()
+			p.gold = int(p.gold) + g
+			h.toast("Продано зі складу на %d 💰." % g, GOLD)
 			open(h, "holds"), false, 13)
+		for i in mini(wh.size(), 8):
+			var it: Dictionary = wh[i]
+			var r2 := row(lv)
+			lbl(r2, "   %s (рів. %d) · %d 💰" % [str(it.get("name", "річ")), int(it.get("lvl", 1)), int(int(it.get("price", 50)) * 0.6)], 14).custom_minimum_size.x = 700
+			var ii: int = i
+			btn(r2, "🎒 У сумку", func():
+				if Player.give_item(p, wh[ii]):
+					wh.remove_at(ii)
+				else:
+					h._err("Сумка повна.")
+				open(h, "holds"), false, 13)
+		if wh.size() > 8:
+			lbl(lv, "   …і ще %d. Решта — у садибі поселення («Скриня» → склад)." % (wh.size() - 8), 13, Color(1, 1, 1, 0.55))
+	for i in s.loot.size():
+		any = true
+		var it2: Dictionary = s.loot[i]
+		var r3 := row(lv)
+		lbl(r3, "%s (рів. %d) · без поселення" % [str(it2.get("name", "річ")), int(it2.get("lvl", 1))], 14).custom_minimum_size.x = 700
+		var jj: int = i
+		btn(r3, "🎒 У сумку", func():
+			if Player.give_item(p, s.loot[jj]):
+				s.loot.remove_at(jj)
+			open(h, "holds"), false, 13)
+	if not any:
+		lbl(lv, "Склади порожні. Захопи підземелля — авантюристи самі принесуть здобич у найближче поселення.", 14, Color(1, 1, 1, 0.6))
 	var gv := card(c, MINT.darkened(0.3))
 	var G := Orgs.guild("adv")
 	head(gv, "📋 Твоя гільдія авантюристів", MINT)

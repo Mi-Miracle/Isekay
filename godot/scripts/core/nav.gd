@@ -62,6 +62,8 @@ static func goals(wd: WorldData) -> Array:
 		var b3: Dictionary = wd.baronies[int(q.get("from", 0))]
 		var ready := Lords.ready(q)
 		out.append({"name": ("Повернутися до двору: %s" if ready else "%s") % q.name, "cell": Vector2i(b3.x, b3.y) if ready else Vector2i(-1, -1), "done": ready})
+	if Island.offered():
+		out.append({"name": "🏝️ Викупити острів: %s/%s 💰 — у будь-якій гавані" % [Politics.fmt(int(Player.ensure(Game.state).gold)), Politics.fmt(Island.PRICE)], "cell": Vector2i(-1, -1), "done": int(Player.ensure(Game.state).gold) >= Island.PRICE})
 	for pin in st().pins:
 		out.append({"name": "📍 %s" % pin[2], "cell": Vector2i(int(pin[0]), int(pin[1])), "done": false, "pin": true})
 	for T in Domain.towns():

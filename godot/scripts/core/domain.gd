@@ -232,7 +232,34 @@ static func levy_cap(t: Dictionary) -> int:
 	return int(int(t.pop) * share) + 3 * lvl(t, "walls") + (4 if str(t.get("focus", "")) == "war" else 0)
 
 
-static func store_cap(t: Dictionary, what: String) -> int:
+const STORE_INF := 1000000000
+
+
+## v0.39: склади безкінечні.
+static func store_cap(_t: Dictionary, _what: String) -> int:
+	return STORE_INF
+
+
+## Склад поселення для речей (спорядження, знахідки авантюристів) — без ліміту.
+static func warehouse(t: Dictionary) -> Array:
+	if not (t.get("warehouse") is Array):
+		t.warehouse = []
+	return t.warehouse
+
+
+## Найближче твоє поселення до клітинки (або {}).
+static func nearest_town(c: Vector2i) -> Dictionary:
+	var best: Dictionary = {}
+	var bd := 1e9
+	for t in towns():
+		var d := Vector2(int(t.x) - c.x, int(t.y) - c.y).length()
+		if d < bd:
+			bd = d
+			best = t
+	return best
+
+
+static func _old_store_cap(t: Dictionary, what: String) -> int:
 	var g := lvl(t, "granary")
 	match what:
 		"food":
@@ -478,7 +505,7 @@ static func found(wd: WorldData, near: Vector2i, free := false, from_city := fal
 	var host := wd.barony_at(c)
 	if host.is_empty():
 		host = _nearest_barony(wd, c)
-	if pol_demon(int(host.get("owner", -1))):
+	if pol_demon(int(host.get("owner", -1))) and not Island.on_island(wd, c):
 		return "На землях демонів хуторів не будують — кури бояться."
 	if not free:
 		p.gold = int(p.gold) - cost

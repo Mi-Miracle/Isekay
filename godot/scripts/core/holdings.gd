@@ -1,4 +1,4 @@
-## v0.37 — захоплені шахти й підземелля, власна гільдія з контрактами, 8 підземель на острові героя.
+## v0.37 — захоплені шахти й підземелля, власна гільдія з контрактами, на острові героя — одне підземелля й шахта (v0.39).
 ## Підземелля, яке ти (або твоя гільдія) зачистив(ла), можна взяти під контроль: шахти дають руду й самоцвіти,
 ## інші підземелля — здобич, яку знаходять авантюристи (золото й спорядження, що продається в місті).
 ## Свою гільдію (будівля «Гільдія авантюристів») можна вести: видавати контракти — зачистка, полювання, охорона
@@ -8,8 +8,8 @@ class_name Holdings
 extends RefCounted
 
 const MINE_TYPES := ["mine", "crystal", "volcano"]
-const ISLE_TYPES := ["crystal", "ruins", "dragon", "sunken", "fey", "tower", "ice", "pirate"]
-const ISLE_NAMES := ["Кришталевий Грот", "Руїни Першого Короля", "Гніздо Старого Дракона", "Затонулий Храм Хвиль", "Лабіринт Місячних Фей", "Вежа Зоряного Мага", "Крижана Безодня", "Скарбниця Капітана Борща"]
+const ISLE_TYPES := ["ruins", "crystal"]
+const ISLE_NAMES := ["Руїни Першого Короля", "Кришталева шахта Борща"]
 
 const CONTRACTS := {
 	"clear": {"name": "Зачистити підземелля", "icon": "⚔️", "days": 5, "cost": 300, "diff": 1.2, "desc": "Авантюристи зачищають найближче незачищене підземелля — потім його можна захопити"},
@@ -33,13 +33,13 @@ static func st() -> Dictionary:
 	return s
 
 
-# ---------------------------------------------------------------- острів: 8 підземель на 100 рівнів
+# ---------------------------------------------------------------- острів: підземелля (Глибини на 100 рівнів) і шахта
 
 static func isle_dungeons(wd: WorldData) -> Array:
 	return wd.dungeons.filter(func(d): return bool(d.get("isle", false)))
 
 
-## Розкласти 8 підземель по острову (детерміновано). Викликати після Island.apply.
+## Розкласти підземелля й шахту по острову (детерміновано). Викликати після Island.apply.
 static func place_isle(wd: WorldData) -> void:
 	if Island.comp_id < 0 or not isle_dungeons(wd).is_empty():
 		return
@@ -52,8 +52,8 @@ static func place_isle(wd: WorldData) -> void:
 	var c0 := Vector2(Island.cx, Island.cy)
 	# по колу навколо центру: 8 секторів, у кожному — найдальша підходяща клітинка (не ближче 5 до центру й 4 одне до одного)
 	var picked: Array = []
-	for k in 8:
-		var a0 := k * TAU / 8.0
+	for k in ISLE_TYPES.size():
+		var a0 := k * TAU / ISLE_TYPES.size() + 0.7
 		var best := -1
 		var bd := -1.0
 		for i in cells:
@@ -61,7 +61,7 @@ static func place_isle(wd: WorldData) -> void:
 			if v.length() < 4.5:
 				continue
 			var ang := absf(wrapf(v.angle() - a0, -PI, PI))
-			if ang > PI / 8.0:
+			if ang > PI / 4.0:
 				continue
 			var ok := true
 			for q in picked:
@@ -76,8 +76,8 @@ static func place_isle(wd: WorldData) -> void:
 		var cell: int = picked[k]
 		var t: String = ISLE_TYPES[k % ISLE_TYPES.size()]
 		var d := {"id": wd.dungeons.size(), "type": t, "base_name": Defs.DTYPES[t].name, "cell": cell, "x": cell % Defs.W, "y": cell / Defs.W,
-			"barony": -1, "tier": mini(5, 2 + k / 2), "level": 6 + k * 5, "final": false, "landmark": -1, "island": true, "isle": true,
-			"name": ISLE_NAMES[k], "floors": mini(5, 2 + k / 2)}
+			"barony": -1, "tier": 3, "level": 12, "final": false, "landmark": -1, "island": true, "isle": true,
+			"name": ISLE_NAMES[k], "floors": 3}
 		wd.dungeons.append(d)
 
 
@@ -178,18 +178,28 @@ static func daily(pol: Politics) -> Array:
 			Domain.st().treasury = int(Domain.st().treasury) + g2
 			if randf() < 0.04 + 0.02 * lvl:
 				var it := Items.make(str(p.get("cls", "swordsman")), maxi(1, int(d.level)), Items.roll_rarity(0.1 * lvl))
-				if bool(s.auto_sell) or s.loot.size() >= 30:
+				# v0.39: авантюристи несуть знахідку в найближче твоє поселення — на склад (місця безкінечно)
+				var tw := Domain.nearest_town(Vector2i(int(d.x), int(d.y)))
+				if bool(s.auto_sell):
 					var v := int(int(it.get("price", 50)) * 0.6)
 					Domain.st().treasury = int(Domain.st().treasury) + v
 					h.earned = int(h.earned) + v
+				elif not tw.is_empty():
+					Domain.warehouse(tw).append(it)
+					out.append("🎁 Авантюристи винесли з «%s» річ «%s» і віднесли на склад поселення «%s»." % [d.name, it.get("name", "спорядження"), tw.name])
 				else:
 					s.loot.append(it)
-					out.append("🎁 Авантюристи винесли з «%s» річ: %s. Забери в «🏴 Володіння» (Престол)." % [d.name, it.get("name", "спорядження")])
+					out.append("🎁 Авантюристи винесли з «%s» річ: %s. Свого поселення нема — лежить у «🏴 Володіння» (Престол)." % [d.name, it.get("name", "спорядження")])
 		# монстри повертаються: охорона тримає оборону
 		if randf() < 0.012 * int(d.tier) / maxf(1.0, int(h.guards) * 0.5):
 			h.lost_day = day
 			p.cleared.erase(int(d.id))
 			out.append("👹 Монстри відбили «%s»! Зачисти знову — і воно повернеться під твій прапор." % d.name)
+	# старі знахідки — на склад найближчого поселення
+	if not s.loot.is_empty() and not Domain.towns().is_empty():
+		var tw0: Dictionary = Domain.towns()[0]
+		Domain.warehouse(tw0).append_array(s.loot)
+		s.loot.clear()
 	# повернення після повторної зачистки
 	for h in s.list:
 		if int(h.lost_day) >= 0 and p.cleared.has(int(h.id)):
@@ -306,7 +316,12 @@ static func _contracts_day(pol: Politics) -> Array:
 				if s.list.is_empty():
 					g4 = 100
 				p.gold = int(p.gold) + g4
-				if randf() < 0.5:
-					s.loot.append(Items.make(str(p.get("cls", "swordsman")), maxi(1, int(p.lvl)), Items.roll_rarity(0.3)))
-				out.append("💎 Похід у твої підземелля: +%d 💰%s." % [g4, " і цінна знахідка" if randf() < 0.5 else ""])
+				var found := randf() < 0.5
+				if found:
+					var it4 := Items.make(str(p.get("cls", "swordsman")), maxi(1, int(p.lvl)), Items.roll_rarity(0.3))
+					if Domain.towns().is_empty():
+						s.loot.append(it4)
+					else:
+						Domain.warehouse(Domain.towns()[0]).append(it4)
+				out.append("💎 Похід у твої підземелля: +%d 💰%s." % [g4, " і цінна знахідка (на складі)" if found else ""])
 	return out

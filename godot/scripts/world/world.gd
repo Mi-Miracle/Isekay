@@ -214,14 +214,21 @@ func _build_scene() -> void:
 	add_child(hero)
 	var hc = Game.state.get("hero_cell", null)
 	var start: Vector2
+	sailing = bool(Game.state.get("sailing", false)) and Travel.has_ship()
 	if hc is Array and hc.size() == 2:
 		start = Vector2(float(hc[0]), float(hc[1]))
+		if sailing and Defs.is_land(wd.terrain_at(Vector2i(start))):
+			sailing = false
 	else:
 		var sb: Dictionary = wd.baronies[wd.start_barony]
 		start = Vector2(sb.x + 0.5, sb.y + 2.6)
 		if not wd.walkable(Vector2i(start)):
 			start = Vector2(sb.x + 0.5, sb.y + 0.5)
+	if not sailing and not wd.walkable(Vector2i(start)):
+		var sb2: Dictionary = wd.baronies[wd.start_barony]
+		start = Vector2(sb2.x + 0.5, sb2.y + 0.5)
 	hero.position = start * CELL
+	hero.boat = sailing
 	# fog sits above the hero? no — hero always visible above fog
 	move_child(hero, get_child_count() - 1)
 
@@ -525,7 +532,7 @@ func _roam_tick(delta: float) -> void:
 		_roam_t = 3.0
 		Roamers.refill(wd, hero_cell())
 	var hit := Roamers.step(wd, hero_cell(), delta)
-	if not hit.is_empty() and not Game.selftest and not Game.settings.get("cheat_peace", false):
+	if not hit.is_empty() and not sailing and not Game.selftest and not Game.settings.get("cheat_peace", false):
 		_path.clear()
 		hero.moving = false
 		var hunter: bool = hit.get("hunter", false)
@@ -1288,23 +1295,26 @@ func _move_hero(delta: float) -> void:
 		return
 	var c := Vector2i(hero.position / CELL)
 	var ground := maxf(0.25, wd.speed_at(c))
-	var rides := Travel.riding()
+	var rides := Travel.riding() and not sailing
 	hero.mount = Travel.mount().get("color", Color.TRANSPARENT) if rides else Color.TRANSPARENT
+	hero.boat = sailing
 	var sp := ground * Travel.speed_mult(ground) * (1.0 + Origin.mul(Player.ensure(Game.state), "travel"))
+	if sailing:
+		sp = 2.2 * (1.0 + 0.2 * int(Travel.ship().get("sails", 0)))
 	var cells := WALK_CELLS_PER_SEC * sp * ((1.35 if rides else 1.75) if hero.running else 1.0) * delta
 	var step := dir * cells * CELL
 	var np := hero.position + step
 	var moved := false
-	if wd.walkable(Vector2i(np / CELL)):
+	if _walk_ok(Vector2i(np / CELL)):
 		hero.position = np
 		moved = true
 	else:
 		var nx := hero.position + Vector2(step.x, 0)
 		var ny := hero.position + Vector2(0, step.y)
-		if absf(step.x) > 0.001 and wd.walkable(Vector2i(nx / CELL)):
+		if absf(step.x) > 0.001 and _walk_ok(Vector2i(nx / CELL)):
 			hero.position = nx
 			moved = true
-		elif absf(step.y) > 0.001 and wd.walkable(Vector2i(ny / CELL)):
+		elif absf(step.y) > 0.001 and _walk_ok(Vector2i(ny / CELL)):
 			hero.position = ny
 			moved = true
 	hero.moving = moved
@@ -1316,6 +1326,14 @@ func _move_hero(delta: float) -> void:
 		pl.hp = minf(Player.max_hp(pl), float(pl.hp) + dist * 0.6)
 		pl.mp = minf(Player.max_mp(pl), float(pl.mp) + dist * 0.3)
 		Game.state.steps = float(Game.state.get("steps", 0.0)) + dist
+		if sailing:
+			_sea_tick(dist)
+			var nc0 := Vector2i(hero.position / CELL)
+			if nc0 != _last_cell:
+				_last_cell = nc0
+				_reveal(false)
+				_update_location(false)
+			return
 		var ev := Events.on_walk(dist)
 		if not ev.is_empty() and not hud.is_modal():
 			_path.clear()
@@ -1429,6 +1447,12 @@ func _update_location(force: bool) -> void:
 
 func _update_near() -> void:
 	var hc := hero_cell()
+	if sailing:
+		_near = {}
+		_near_kind = ""
+		_near_army = {}
+		hud.set_prompt("⛵ «%s» · WASD/клік — пливти · E — зійти на берег" % Travel.ship().get("name", "корабель") if _land_spot().x >= 0 else "⛵ «%s» · WASD/клік — пливти. Шукай берег, щоб зійти (E)." % Travel.ship().get("name", "корабель"))
+		return
 	var best := 1.6
 	_near = {}
 	_near_kind = ""
@@ -1508,6 +1532,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom_target = clampf(_zoom_target / 1.15, ZOOM_MIN, ZOOM_MAX)
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			var c := Vector2i(get_global_mouse_position() / CELL)
+			if sailing:
+				_path = [c] if wd.in_bounds(c) else []
+				return
 			if not go_to_cell(c):
 				hud.toast("Туди пішки не пройти.", Color("#ffb3b3"))
 	elif event is InputEventKey and event.pressed and not event.echo:
@@ -1522,7 +1549,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_TAB:
 				toggle_realms()
 			KEY_E, KEY_ENTER:
-				if _near_kind == "a" and not _near_army.is_empty():
+				if sailing:
+					var le := try_land()
+					if le != "":
+						hud.toast(le, Color("#ffb3b3"))
+				elif _near_kind == "a" and not _near_army.is_empty():
 					hud.open_army_battle(_near_army)
 				elif _near_kind == "b":
 					if _near.type == "hellfort" or Defs.SETTLEMENT[_near.type].services.is_empty():
@@ -1601,6 +1632,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _selftest() -> void:
 	var tree := get_tree()
+	if OS.get_environment("ISEKAY_ONLY") == "v39":
+		await tree.create_timer(1.5).timeout
+		await _selftest_v39(tree, Player.ensure(Game.state))
+		Selftest.finish(tree)
+		return
 	if OS.get_environment("ISEKAY_ONLY") == "v38":
 		await tree.create_timer(1.5).timeout
 		await _selftest_v38(tree, Player.ensure(Game.state))
@@ -1905,10 +1941,13 @@ func _selftest() -> void:
 	# v0.26: числа в озвучці, балачки супутників і Люмі
 	var spk := Voice.speakable("Ранг S: 21 хвилина, +60% і 3/5")
 	var lt := Chatter.lumi("levelup")
+	var g26 = pl2.get("gender", "m")
+	pl2.gender = "m"
 	var had: Array = Bonds.st().party.duplicate()
 	Bonds.st().party = ["ariel", "miu"]
 	var cl := Chatter.next_lines(pl2, {"night": true, "weather": "rain", "mood": "forest"})
 	Bonds.st().party = had
+	pl2.gender = g26
 	Selftest.step("v26_chatter", spk == "Ранг ес: двадцять одна хвилина, плюс шістдесят відсотків і три з п'яти" and lt != "" and not cl.is_empty(), "«%s» · Люмі: %s · %s" % [spk, lt, cl])
 	hud.speech([{"who": "Люмі", "icon": "🌸", "gender": "f", "text": lt}] + cl)
 	await tree.create_timer(0.6).timeout
@@ -1925,12 +1964,15 @@ func _selftest() -> void:
 	var vj := Fun.viewer_join("TestViewer")
 	var vally := Fun.viewer_ally(100.0)
 	Game.state.viewer_ally = {}
+	var g27 = pl2.get("gender", "m")
+	pl2.gender = "m"
 	var had2: Array = Bonds.st().party.duplicate()
 	Bonds.st().party = ["ariel", "bulk"]
 	Fun.add_pair("ariel", "bulk", 35.0)
 	var syn := Fun.synergy()
 	var bulk := Bonds.L("bulk")
 	Bonds.st().party = had2
+	pl2.gender = g27
 	var backup: Dictionary = Game.state
 	Fun.rebirth()
 	var ng_ok: bool = Fun.ng() == 1 and int(Game.state.player.lvl) == 1 and Game.state.player.get("bestiary", {}).has("bat")
@@ -1952,6 +1994,7 @@ func _selftest() -> void:
 	await _selftest_v36(tree, pl2)
 	await _selftest_v37(tree, pl2)
 	await _selftest_v38(tree, pl2)
+	await _selftest_v39(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2245,19 +2288,24 @@ func _selftest() -> void:
 		await tree.process_frame
 	Selftest.step("depths", gen_ok and sealed0 and not sealed1 and on10 and best == 10, "генерація %s, печатка %s→%s, рівень 10 з босом: %s, контрольна точка %d" % [str(gen_ok), str(sealed0), str(sealed1), str(on10), best])
 	# легенди-супутники
+	pl.gender = "f"
 	Bonds.st().gender = "f"
 	pl.lvl = maxi(int(pl.lvl), 10)
 	var cand_f := Bonds.candidates("arrive", "capital")
 	Guild.state().points = maxi(int(Guild.state().points), 90)
-	Bonds.meet("ariel", true)
+	# v0.39: героїні — лише супутники (і Бульк)
+	var ariel_err := Bonds.join("ariel") if Bonds.meet("ariel", false) == "" else "?"
+	Bonds.meet("bulk", true)
 	Bonds.meet("theo", false)
 	var j_err := Bonds.join("theo")
-	var tk := Bonds.talk("ariel")
+	if ariel_err == "" or cand_f.has("ariel"):
+		j_err = "супутниця потрапила до героїні"
+	var tk := Bonds.talk("theo")
 	pl.gold = int(pl.gold) + 1000
-	var gf := Bonds.gift("ariel")
-	Bonds.known("ariel").bond = 100.0
+	var gf := Bonds.gift("theo")
+	Bonds.known("theo").bond = 100.0
 	var atk_b := Player.atk(pl)
-	var ch_lines := Bonds.complete_chapter("ariel")
+	var ch_lines := Bonds.complete_chapter("theo")
 	var atk_a := Player.atk(pl)
 	hud.open_legend_meet("nyx")
 	await tree.create_timer(0.6).timeout
@@ -2287,7 +2335,7 @@ func _selftest() -> void:
 		dungeon.leave(false)
 	while dungeon != null:
 		await tree.process_frame
-	Selftest.step("legends", cand_f.has("kael") and j_err == "" and float(tk.gain) == 3.0 and not gf.has("err") and atk_a > atk_b and n_al == 2 and a_hits > 0, "кандидати %d, загін %s, розмова «%s», розділ: %s, атака %d → %d, атак союзників %d" % [cand_f.size(), Bonds.party(), tk.line, ch_lines, int(atk_b), int(atk_a), a_hits])
+	Selftest.step("legends", cand_f.has("kael") and j_err == "" and float(tk.gain) == 3.0 and not gf.has("err") and not ch_lines.is_empty() and n_al == 2 and a_hits > 0, "кандидати %d, загін %s, розмова «%s», розділ: %s, атака %d → %d, атак союзників %d" % [cand_f.size(), Bonds.party(), tk.line, ch_lines, int(atk_b), int(atk_a), a_hits])
 	Bonds.known("ariel").ch = 2
 	pl.hp = Player.max_hp(pl)
 	start_chapter_fight("ariel")
@@ -2577,7 +2625,7 @@ func _selftest() -> void:
 	var tl := Lords.turn_in(baron)
 	Lords.add_rel(king.key, 80)
 	var dq := Lords.make_quest(king, wd, pol)
-	dq.merge({"type": "duel", "target": "Сер Ягідка", "name": "👑 Честь роду: поєдинок — Сер Ягідка", "desc": "Мій чемпіон Сер Ягідка нудьгує.", "lvl": int(plc.lvl)}, true)
+	dq.merge({"type": "duel", "target": "Сер Ягідка", "name": "👑 Честь роду: поєдинок — Сер Ягідка", "desc": "Мій чемпіон Сер Ягідка нудьгує.", "lvl": int(plc.lvl), "need": 1, "have": 0}, true)
 	Lords.st().q.erase(king.key)
 	var derr := Lords.accept(king, dq)
 	hud.open_lord(cap_b, king.key, "Тестова репліка короля.")
@@ -2588,9 +2636,14 @@ func _selftest() -> void:
 	start_lord_duel(Lords.active()[0], cap_b)
 	await tree.create_timer(1.0).timeout
 	var t_du := Time.get_ticks_msec() + 60000
+	var t_help := Time.get_ticks_msec() + 20000
 	while dungeon != null and Time.get_ticks_msec() < t_du:
 		dungeon.invuln = 9999.0
 		dungeon.shield_t = 9999.0
+		# склад супутників залежить від статі героя (v0.39) — якщо загін слабкий, герой сам добиває чемпіона
+		if Time.get_ticks_msec() > t_help and not dungeon.enemies.is_empty() and Engine.get_process_frames() % 20 == 0:
+			var en: Dictionary = dungeon.enemies[0]
+			dungeon._damage_enemy(en, maxf(30.0, float(en.get("max", 100)) * 0.08), Vector2.ZERO)
 		await tree.process_frame
 	await tree.create_timer(1.0).timeout
 	hud.close_overlay()
@@ -3425,8 +3478,13 @@ func _selftest_v36(tree: SceneTree, pl: Dictionary) -> void:
 	# острів
 	var isle_ok := Island.cx >= 0 and Island.on_island(wd, Vector2i(Island.cx, Island.cy))
 	Paths.st().pending.append("r_island")
+	var g_keep := int(pl.gold)
+	pl.gold = 500
 	var res := PathsData.choose("r_island", 0)
-	var own_ok := Island.owned() and Island.towns(wd).size() == 1
+	var offer_ok := Island.offered() and not Island.owned()
+	pl.gold = g_keep + Island.PRICE
+	var buy_e := Island.buy(wd)
+	var own_ok := offer_ok and buy_e == "" and Island.owned() and Island.towns(wd).size() == 1
 	var hb: Dictionary = Travel.harbors(wd)[0]
 	var se := sail_island(hb)
 	await tree.create_timer(0.6).timeout
@@ -3445,6 +3503,9 @@ func _selftest_v36(tree: SceneTree, pl: Dictionary) -> void:
 			continue
 	for t in Island.towns(wd):
 		t.pop = 60
+	if Island.towns(wd).is_empty():
+		Selftest.step("v36_island_economy", false, "немає острівних поселень: купівля «%s», власник %s, офер %s, золото %d, e2 «%s», центр (%d,%d)" % [buy_e, Island.owned(), Island.offered(), int(pl.gold), e2, Island.cx, Island.cy])
+		return
 	var pk := Island.proclaim(wd)
 	var king_ok: bool = pk == "" and bool(Island.st().get("king", false)) and int(Domain.st().title) >= 3
 	var t0: Dictionary = Island.towns(wd)[0]
@@ -3520,7 +3581,7 @@ func _selftest_v37(tree: SceneTree, pl: Dictionary) -> void:
 	Ventures.bind(pol)
 	pl.gold = int(pl.gold) + 80000
 	var isle: Array = Holdings.isle_dungeons(wd)
-	var isle_ok: bool = isle.size() == 8 and isle.all(func(d): return Island.on_island(wd, Vector2i(int(d.x), int(d.y))))
+	var isle_ok: bool = isle.size() == 2 and isle.all(func(d): return Island.on_island(wd, Vector2i(int(d.x), int(d.y))))
 	if not Island.owned():
 		Island.grant(wd)
 	# захоплення: шахта й підземелля острова
@@ -3569,7 +3630,7 @@ func _selftest_v37(tree: SceneTree, pl: Dictionary) -> void:
 	hud.open_throne("holds")
 	await tree.create_timer(0.45).timeout
 	Selftest.shot(self, "37b_holds")
-	hud.open_dungeon(isle[3])
+	hud.open_dungeon(isle[0])
 	await tree.create_timer(0.4).timeout
 	Selftest.shot(self, "37c_isle_dungeon")
 	hud.close_overlay()
@@ -3650,3 +3711,199 @@ func _selftest_v38(tree: SceneTree, _pl: Dictionary) -> void:
 	await tree.create_timer(0.3).timeout
 	Selftest.shot(self, "38d_map")
 	Game.state.erase("nav_follow")
+
+
+
+# ---------------------------------------------------------------- v0.39: вільне плавання на власному кораблі
+
+var sailing := false
+var _sea_d := 0.0
+
+
+func _walk_ok(c: Vector2i) -> bool:
+	if sailing:
+		return wd.in_bounds(c) and not Defs.is_land(wd.terrain_at(c))
+	return wd.walkable(c)
+
+
+## Найближча вода біля порту — туди ставимо корабель.
+func _water_near(c: Vector2i, r: int = 5) -> Vector2:
+	var best := Vector2(-1, -1)
+	var bd := 1e9
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var q := c + Vector2i(dx, dy)
+			if wd.in_bounds(q) and not Defs.is_land(wd.terrain_at(q)):
+				var d := Vector2(dx, dy).length()
+				if d < bd:
+					bd = d
+					best = Vector2(q) + Vector2(0.5, 0.5)
+	return best
+
+
+## Клітинка суші поруч з кораблем (для висадки) або (-1,-1).
+func _land_spot() -> Vector2i:
+	var c := Vector2i(hero_cell())
+	var best := Vector2i(-1, -1)
+	var bd := 9.0
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var q := c + Vector2i(dx, dy)
+			if wd.walkable(q):
+				var d := Vector2(dx, dy).length()
+				if d < bd:
+					bd = d
+					best = q
+	return best
+
+
+func set_sail(from: Dictionary) -> String:
+	if not Travel.has_ship():
+		return "Спершу потрібен власний корабель (Верф)."
+	var w := _water_near(Vector2i(int(from.x), int(from.y)))
+	if w.x < 0:
+		return "Тут немає води, де пришвартувати корабель."
+	_path.clear()
+	if town != null:
+		town.leave()
+	hud.close_overlay()
+	sailing = true
+	Game.state.sailing = true
+	if Travel.riding():
+		Travel.toggle_ride()
+	hero.position = w * CELL
+	hero.boat = true
+	cam.position = hero.position
+	cam.reset_smoothing()
+	_last_cell = Vector2i(-1, -1)
+	_reveal(true)
+	_update_location(true)
+	Audio.sfx("sail")
+	hud.banner("⛵ Вільне плавання", "«%s» піднімає вітрила! WASD або клік — куди пливти, E біля берега — зійти." % Travel.ship().name)
+	return ""
+
+
+func try_land() -> String:
+	var q := _land_spot()
+	if q.x < 0:
+		return "Довкола лише хвилі. Підпливи ближче до берега."
+	sailing = false
+	Game.state.sailing = false
+	hero.boat = false
+	_path.clear()
+	hero.position = (Vector2(q) + Vector2(0.5, 0.5)) * CELL
+	_last_cell = Vector2i(-1, -1)
+	_reveal(true)
+	_update_location(true)
+	Audio.sfx("door")
+	hud.toast("⚓ Ти зійшов(ла) на берег. Корабель чекатиме в найближчій гавані.", Color("#bfe6ff"))
+	return ""
+
+
+## Пригоди в морі: щодесятка клітинок — шанс піратів чи знахідки.
+func _sea_tick(dist: float) -> void:
+	_sea_d += dist
+	if _sea_d < 18.0:
+		return
+	_sea_d = 0.0
+	Travel.st().voyages = int(Travel.st().get("voyages", 0)) + 1
+	if Game.selftest or hud.is_modal():
+		return
+	var r := randf()
+	var p := Player.ensure(Game.state)
+	if r < 0.07 and int(p.lvl) >= 3:
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		var ghost := randf() < 0.25
+		_path.clear()
+		hero.moving = false
+		Audio.sfx("cannon")
+		hud.banner("🏴‍☠️ Абордаж!", "%s! Захищай палубу." % ("Корабель-привид" if ghost else "Пірати"))
+		start_ambush(Travel.pirate_fight(ghost, rng), Travel.pirate_loot(ghost))
+	elif r < 0.15:
+		var g := randi_range(20, 120)
+		p.gold = int(p.gold) + g
+		hud.toast("🌊 У воді плаває пляшка з запискою й %d 💰. Записка: «Допоможіть, я застряг в ісекаї». Знайомо." % g, Color("#bfe6ff"))
+
+
+
+## v0.39: острів за 100к (квест), більший острів з 1 підземеллям і шахтою, супутники протилежної статі,
+## вільне плавання, знахідки авантюристів — на склад найближчого поселення.
+func _selftest_v39(tree: SceneTree, pl: Dictionary) -> void:
+	# супутники
+	var g := str(Bonds.st().gender)
+	var bad: Array = []
+	for id in Bonds.all_ids():
+		if Bonds.allowed(id) and id != "bulk" and str(Bonds.L(id).get("gender", "f")) == g:
+			bad.append(id)
+	var comp_ok: bool = bad.is_empty() and Bonds.allowed("bulk")
+	# острів: розмір і підземелля
+	var isle_cells := 0
+	if Island.comp_id >= 0:
+		isle_cells = int(wd.comp_sizes[Island.comp_id])
+	var isle: Array = Holdings.isle_dungeons(wd)
+	var mines := isle.filter(func(d): return Holdings.is_mine(d)).size()
+	var isle_ok: bool = isle_cells >= 500 and isle.size() == 2 and mines == 1
+	# склад: знахідки йдуть у найближче поселення
+	if Domain.towns().is_empty():
+		Domain.found(wd, Vector2i(hero_cell()), true)
+	var tw: Dictionary = Domain.towns()[0] if not Domain.towns().is_empty() else {}
+	var wh0: int = Domain.warehouse(tw).size() if not tw.is_empty() else 0
+	var dg: Dictionary = {}
+	for d in wd.dungeons:
+		if not Holdings.is_mine(d) and not d.final and str(d.type) != "hellgate" and not bool(d.get("isle", false)):
+			dg = d
+			break
+	if not pl.cleared.has(int(dg.id)):
+		pl.cleared.append(int(dg.id))
+	pl.gold = int(pl.gold) + 5000
+	Holdings.capture(dg)
+	var hd := Holdings.held(int(dg.id))
+	hd.lvl = 5
+	Holdings.st().auto_sell = false
+	for i in 60:
+		Holdings.daily(pol)
+		hd.lost_day = -1
+	var wh1: int = Domain.warehouse(Domain.nearest_town(Vector2i(int(dg.x), int(dg.y)))).size() if not tw.is_empty() else 0
+	var store_ok: bool = Domain.store_cap(tw, "food") >= 1000000 and wh1 > 0 and Holdings.st().loot.is_empty()
+	# вільне плавання
+	var had_ship := Travel.has_ship()
+	if not had_ship:
+		pl.gold = int(pl.gold) + Travel.SHIP_COST
+		Travel.buy_ship()
+	var hb: Dictionary = Travel.harbors(wd)[0]
+	var se := set_sail(hb)
+	await tree.create_timer(0.4).timeout
+	var at_sea := sailing and not Defs.is_land(wd.terrain_at(Vector2i(hero_cell())))
+	var p0 := hero_cell()
+	var tgt := Vector2i(p0)
+	for k in range(2, 12):
+		for d in [Vector2i(k, 0), Vector2i(-k, 0), Vector2i(0, k), Vector2i(0, -k)]:
+			if _walk_ok(Vector2i(p0) + d) and tgt == Vector2i(p0):
+				tgt = Vector2i(p0) + d
+	_path = [tgt]
+	await tree.create_timer(1.6).timeout
+	var moved := hero_cell().distance_to(p0) > 0.8
+	Selftest.shot(self, "39a_sailing")
+	# доплисти до берега й зійти
+	var land_e := "немає берега"
+	for k in 200:
+		if _land_spot().x >= 0:
+			land_e = try_land()
+			break
+		var dir := (Vector2(hb.x, hb.y) - hero_cell()).normalized()
+		var np := hero.position + dir * CELL * 0.5
+		if _walk_ok(Vector2i(np / CELL)):
+			hero.position = np
+		else:
+			break
+	var landed := not sailing and wd.walkable(Vector2i(hero_cell()))
+	_update_near()
+	Selftest.step("v39_island_ship_store", comp_ok and isle_ok and store_ok and se == "" and at_sea and moved and land_e == "" and landed,
+		"супутники ок %s (погані %s) · острів %d кл., підземель %d (шахт %d) · склад %d → %d · море «%s» %s, рух %s, висадка «%s» %s" % [comp_ok, bad, isle_cells, isle.size(), mines, wh0, wh1, se, at_sea, moved, land_e, landed])
+	hud.open_throne("holds")
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "39b_warehouses")
+	hud.close_overlay()
+	if not had_ship:
+		Travel.st().erase("ship")

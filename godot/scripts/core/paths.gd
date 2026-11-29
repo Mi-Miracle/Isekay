@@ -361,8 +361,8 @@ static func daily(pol: Politics) -> Array:
 	out.append_array(Ventures.daily(pol))
 	out.append_array(_check_awards())
 	# сюжет: черговий розділ, коли рівень шляху дозволяє; або випадкова подія
-	# острів у тумані — гарантовано один раз за перший місяць гри
-	if s.pending.is_empty() and not Island.owned() and not s.seen.has("r_island") and Island.cx >= 0 and day >= 6:
+	# острів у тумані — раз, коли герой уже на ногах (від 90-го дня й 10 рівня)
+	if s.pending.is_empty() and not Island.owned() and not s.seen.has("r_island") and Island.cx >= 0 and day >= 90 and int(Player.ensure(Game.state).lvl) >= 10:
 		s.pending.append("r_island")
 		s.ev_day = day
 	if s.pending.is_empty() and day - int(s.ev_day) >= 4:
@@ -420,6 +420,8 @@ static func apply(fx: Dictionary) -> String:
 					bits.append(m)
 			"focus":
 				st().focus = str(v)
+			"island_offer":
+				bits.append(Island.accept_offer(Game.world))
 			"island":
 				var e := Island.grant(Game.world)
 				bits.append("🏝️ острів «%s» тепер твій! Пливи туди з будь-якої гавані" % Island.name_of() if e == "" else e)

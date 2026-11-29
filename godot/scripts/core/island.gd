@@ -9,6 +9,7 @@ extends RefCounted
 const NAMES := ["Туманний острів", "Острів Сакури", "Капібарячий острів", "Острів Останнього Пиріжка", "Зоряний острів", "Острів Сонної Русалки"]
 const EXTRA_TOWNS := 8
 const KINGDOM_GOLD := 8000
+const PRICE := 100000
 
 static var cx := -1
 static var cy := -1
@@ -25,6 +26,37 @@ static func owned() -> bool:
 	return bool(st().get("owned", false))
 
 
+static func offered() -> bool:
+	return bool(st().get("offer", false)) and not owned()
+
+
+## v0.39: острів продається за 100 000 💰. Є гроші — купуєш одразу; немає — угода чекає в журналі квестів.
+static func accept_offer(wd: WorldData) -> String:
+	if owned():
+		return "Острів уже твій."
+	st().offer = true
+	if int(Player.ensure(Game.state).gold) >= PRICE:
+		var e := buy(wd)
+		return e if e != "" else "🏝️ острів «%s» тепер твій! Сідай на свій корабель і пливи" % name_of()
+	return "📜 угода з капітаном Борщем у журналі квестів: принеси %s 💰 у будь-яку гавань" % Politics.fmt(PRICE)
+
+
+static func buy(wd: WorldData) -> String:
+	if owned():
+		return "Острів уже твій."
+	var p := Player.ensure(Game.state)
+	if int(p.gold) < PRICE:
+		return "Капітан Борщ рахує монети: бракує %s 💰." % Politics.fmt(PRICE - int(p.gold))
+	p.gold = int(p.gold) - PRICE
+	var e := grant(wd)
+	if e != "":
+		p.gold = int(p.gold) + PRICE
+		return e
+	st().offer = false
+	Paths.give_award("island_lord")
+	return ""
+
+
 static func name_of() -> String:
 	return str(st().get("name", NAMES[0]))
 
@@ -33,6 +65,19 @@ static func name_of() -> String:
 static func apply(wd: WorldData) -> void:
 	cx = -1
 	comp_id = -1
+	# острів уже куплено: піднімаємо там само (сейви до v0.39 мали менший острів — він стане більшим)
+	var S = Game.state.get("island") if Game.state is Dictionary else null
+	if S is Dictionary and bool(S.get("owned", false)) and S.has("cx"):
+		var sc := Vector2i(int(S.cx), int(S.cy))
+		if wd.in_bounds(sc) and Defs.is_land(wd.terrain_at(sc)) and int(wd.comp[sc.y * Defs.W + sc.x]) != wd.main_land:
+			var ci0 := int(wd.comp[sc.y * Defs.W + sc.x])
+			if int(wd.comp_sizes[ci0]) >= 400:
+				cx = sc.x
+				cy = sc.y
+				comp_id = ci0
+				return
+		_raise(wd, sc, Rng.new(absi(hash("island:%d" % wd.world_seed)) & Rng.M32))
+		return
 	var counts := {}
 	for b in wd.baronies:
 		var c := int(wd.comp[int(b.y) * Defs.W + int(b.x)])
@@ -43,7 +88,7 @@ static func apply(wd: WorldData) -> void:
 	# 1) безлюдна суша середнього розміру
 	for ci in wd.comp_sizes.size():
 		var sz := int(wd.comp_sizes[ci])
-		if sz >= 80 and sz <= 1500 and not counts.has(ci) and ci != wd.demon_land and ci != wd.main_land:
+		if sz >= 700 and sz <= 3000 and not counts.has(ci) and ci != wd.demon_land and ci != wd.main_land:
 			var sum := Vector2.ZERO
 			var n := 0
 			for i in wd.comp.size():
@@ -64,14 +109,17 @@ static func apply(wd: WorldData) -> void:
 	var rng := Rng.new(absi(hash("island:%d" % wd.world_seed)) & Rng.M32)
 	var best := Vector2i(-1, -1)
 	var bd := 1e9
-	for y in range(16, Defs.H - 16, 5):
-		for x in range(16, Defs.W - 16, 5):
-			if not _open_sea(wd, Vector2i(x, y), 12):
-				continue
-			var d := Vector2(x - Defs.W / 2, (y - Defs.H / 2) * 1.4).length() + rng.next() * 30.0
-			if d < bd:
-				bd = d
-				best = Vector2i(x, y)
+	for rad in [20, 16, 12]:
+		for y in range(rad + 4, Defs.H - rad - 4, 5):
+			for x in range(rad + 4, Defs.W - rad - 4, 5):
+				if not _open_sea(wd, Vector2i(x, y), rad):
+					continue
+				var d0 := Vector2(x - Defs.W / 2, (y - Defs.H / 2) * 1.4).length() + rng.next() * 30.0
+				if d0 < bd:
+					bd = d0
+					best = Vector2i(x, y)
+		if best.x >= 0:
+			break
 	if best.x < 0:
 		return
 	_raise(wd, best, rng)
@@ -101,19 +149,19 @@ static func _raise(wd: WorldData, c: Vector2i, rng: Rng) -> void:
 	sizes.append(0)
 	var ph := rng.next() * TAU
 	var land := 0
-	# v0.37: острів більший (місце для 8 підземель), але не зливається з іншою сушею
-	for dy in range(-14, 15):
-		for dx in range(-17, 18):
+	# v0.39: острів ще більший (радіус ~20), але не зливається з іншою сушею
+	for dy in range(-22, 23):
+		for dx in range(-27, 28):
 			var q := c + Vector2i(dx, dy)
 			if not wd.in_bounds(q):
 				continue
 			var a := atan2(float(dy), float(dx))
-			var rr := 13.0 + 2.2 * sin(a * 3.0 + ph) + 1.4 * cos(a * 5.0 + ph * 2.0)
+			var rr := 20.0 + 3.0 * sin(a * 3.0 + ph) + 1.8 * cos(a * 5.0 + ph * 2.0)
 			var d := Vector2(dx, dy * 1.25).length()
 			if d > rr:
 				continue
 			var i := q.y * Defs.W + q.x
-			if d > 8.0 and not _clear_of_land(wd, q, new_comp):
+			if d > 12.0 and not _clear_of_land(wd, q, new_comp):
 				continue
 			var t: int = Defs.T.BEACH
 			if d < rr - 1.6:
@@ -121,7 +169,7 @@ static func _raise(wd: WorldData, c: Vector2i, rng: Rng) -> void:
 				t = Defs.T.PLAINS
 				if nz > 0.9:
 					t = Defs.T.FOREST
-				elif nz < -1.2 and d < rr * 0.5:
+				elif nz < -1.0 and d < rr * 0.6:
 					t = Defs.T.HILLS
 			wd.terrain[i] = t
 			wd.height[i] = wd.sea_level + 0.04 + (rr - d) * 0.02
@@ -154,14 +202,14 @@ static func grant(wd: WorldData, isle_name := "") -> String:
 	if owned():
 		return "Острів уже твій."
 	var s := st()
-	s.owned = true
-	s.name = isle_name if isle_name != "" else NAMES[absi(hash(str(Game.state.get("hero_name", "")))) % NAMES.size()]
-	s.cx = cx
-	s.cy = cy
 	var n0 := Domain.towns().size()
 	var e := Domain.found(wd, Vector2i(cx, cy), true)
 	if e != "" or Domain.towns().size() == n0:
 		return e if e != "" else "Місця для села не знайшлося."
+	s.owned = true
+	s.name = isle_name if isle_name != "" else NAMES[absi(hash(str(Game.state.get("hero_name", "")))) % NAMES.size()]
+	s.cx = cx
+	s.cy = cy
 	var t := Domain.cur()
 	t.island = true
 	t.name = "Перша Пристань"

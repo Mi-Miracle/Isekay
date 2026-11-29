@@ -2651,12 +2651,18 @@ func open_harbor(b: Dictionary) -> void:
 			_small_btn(ry, "⚓ Верф: купити власний корабель — %d 💰 (плавання без квитків)" % Travel.SHIP_COST, func(): open_shipyard(b), int(p.gold) < Travel.SHIP_COST)
 		else:
 			_small_btn(ry, "⚓ Верф: «%s» (корпус %d · гармати %d · вітрила %d)" % [S.name, int(S.hull), int(S.cannons), int(S.sails)], func(): open_shipyard(b))
-		if Island.owned():
+		if not S.is_empty():
+			var rs := _row(v)
+			_small_btn(rs, "⛵ Вийти в море на «%s» — плисти куди завгодно (WASD/клік, E біля берега — зійти)" % S.name, func():
+				_err(world.set_sail(b)))
+			_info(v, "Зі своїм кораблем ти сам(а) кермуєш: острови, чужі береги, бухти без портів — усе твоє. Квитки — для пасажирів.", 15, Color(1, 1, 1, 0.6))
+		_island_offer_row(v, b)
+		if Island.owned() and S.is_empty():
 			var fi := Island.fare_from(b)
-			_small_btn(_row(v), "🏝️ На свій острів «%s» — %.1f дн. · %s" % [Island.name_of(), Island.days_from(b), "свій корабель" if fi == 0 else "%d 💰" % fi], func():
+			_small_btn(_row(v), "🏝️ Пасажиром на свій острів «%s» — %.1f дн. · %d 💰" % [Island.name_of(), Island.days_from(b), fi], func():
 				_err(world.sail_island(b)), int(p.gold) < fi)
-		var routes := Travel.routes(wd, b)
-		if routes.is_empty():
+		var routes := Travel.routes(wd, b) if S.is_empty() else []
+		if routes.is_empty() and S.is_empty():
 			_info(v, "Жодного іншого порту в Дивосвіті. Підозріло.", 16, Color("#ffb3b3"))
 		for r in routes:
 			var to: Dictionary = r.b
@@ -2920,13 +2926,16 @@ func open_stash(b: Dictionary) -> void:
 	var h := Estate.house()
 	if h.is_empty() or (world.town != null and world.town.mode == "manor"):
 		# v0.32: скриня в садибі власних земель
+		# v0.39: склад поселення — безкінечний, туди ж авантюристи носять знахідки
 		var d := Domain.st()
-		if not (d.get("stash") is Array):
+		var wt := Domain.warehouse(Domain.cur())
+		if d.get("stash") is Array and not d.stash.is_empty():
+			wt.append_array(d.stash)
 			d.stash = []
-		h = {"stash": d.stash, "manor": true}
-	var cap: int = 30 + 10 * int(Estate.land().get("tier", 0)) if h.has("manor") else Estate.stash_cap()
+		h = {"stash": wt, "manor": true}
+	var cap: int = Domain.STORE_INF if h.has("manor") else Estate.stash_cap()
 	var p := Player.ensure(Game.state)
-	var pv := _vbox_panel("Скриня (%d/%d)" % [h.stash.size(), cap], 900)
+	var pv := _vbox_panel(("📦 Склад «%s» (%d речей, місця ∞)" % [Domain.cur().get("name", "поселення"), h.stash.size()]) if h.has("manor") else "Скриня (%d/%d)" % [h.stash.size(), cap], 900)
 	var v: VBoxContainer = pv[1]
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 16)
@@ -2935,7 +2944,7 @@ func open_stash(b: Dictionary) -> void:
 		var col := VBoxContainer.new()
 		col.custom_minimum_size = Vector2(420, 420)
 		hb.add_child(col)
-		col.add_child(Game.make_label("Торба" if side == "bag" else "Скриня", 18, Game.C_GOLD, 3))
+		col.add_child(Game.make_label("Торба" if side == "bag" else ("Склад" if h.has("manor") else "Скриня"), 18, Game.C_GOLD, 3))
 		var arr: Array = p.bag if side == "bag" else h.stash
 		var sc := ScrollContainer.new()
 		sc.custom_minimum_size = Vector2(420, 400)
@@ -3252,9 +3261,9 @@ func open_town_panel(t: Dictionary) -> void:
 	var st: Dictionary = t.get("st", {})
 	_info(v, "👥 %d/%d (+%d в дорозі) · працездатних %d, робочих місць %d (%d%%) · 🛡️ гарнізон %d/%d · 😊 %d%% · податки: %s" % [int(t.pop), Domain.cap_of(t), int(t.incoming),
 		Domain.labour_of(t), Domain.jobs_of(t), int(Domain.staff_eff(t) * 100), int(t.garrison), Domain.levy_cap(t), int(t.happy), Domain.TAXES[int(t.tax)].name], 16, Game.C_GOLD)
-	_info(v, "Склади: 🍞 %d/%d (%+d/день) · 🪵 %d/%d (%+d) · 🪨 %d/%d (%+d) · ⛏️ %d/%d (%+d) · 💰 казна %d (%+d)" % [int(t.food), Domain.store_cap(t, "food"), int(st.get("food", 0)),
-		int(t.wood), Domain.store_cap(t, "wood"), int(st.get("wood", 0)), int(t.stone), Domain.store_cap(t, "stone"), int(st.get("stone", 0)),
-		int(t.ore), Domain.store_cap(t, "ore"), int(st.get("ore", 0)), int(t.gold), int(st.get("gold", 0))], 16)
+	_info(v, "Склади: 🍞 %d (%+d/день) · 🪵 %d (%+d) · 🪨 %d (%+d) · ⛏️ %d (%+d) · 💰 казна %d (%+d) · 📦 речей на складі %d (місця ∞)" % [int(t.food), int(st.get("food", 0)),
+		int(t.wood), int(st.get("wood", 0)), int(t.stone), int(st.get("stone", 0)),
+		int(t.ore), int(st.get("ore", 0)), int(t.gold), int(st.get("gold", 0)), Domain.warehouse(t).size()], 16)
 	var by_zone := {}
 	for k in t.get("lv", {}):
 		if Estate.LAND_BUILD.has(k):
@@ -3342,7 +3351,7 @@ func _domain_stats(list: VBoxContainer) -> void:
 	_left(list, "⛏️ Видобуток за день (усі поселення)", 19, Color("#ffd6ec"))
 	_left(list, "🍞 їжа %+d · 🪵 дерево %+d · 🪨 камінь %+d · ⛏️ руда %+d · 💰 золото в казни %+d" % [int(tot.get("food", 0)), int(tot.get("wood", 0)), int(tot.get("stone", 0)), int(tot.get("ore", 0)), int(tot.get("gold", 0))], 16)
 	_left(list, "📦 Склади", 19, Color("#ffd6ec"))
-	_left(list, "🍞 %d/%d · 🪵 %d/%d · 🪨 %d/%d · ⛏️ %d/%d" % [stores.food, caps.food, stores.wood, caps.wood, stores.stone, caps.stone, stores.ore, caps.ore], 16)
+	_left(list, "🍞 %d · 🪵 %d · 🪨 %d · ⛏️ %d · місця на складах — ∞" % [stores.food, stores.wood, stores.stone, stores.ore], 16)
 	_left(list, "🏦 Скарбниця", 19, Color("#ffd6ec"))
 	var wages := Orgs.wages_total()
 	_left(list, "Скарбниця %d 💰 · у казнах поселень %d 💰 · платня урядовцям −%d/день · утримання ордену −%d/день" % [int(d.treasury), stores.gold, wages, Orgs.order_knights() / 4], 16)
@@ -4931,6 +4940,10 @@ func open_quests() -> void:
 			gi += 1
 		if C.id == "seal":
 			_left(lst, "🔱 Осколки: %d/3" % Saga.shards_got(), 17, Game.C_GOLD)
+	if Island.offered():
+		lst.add_child(HSeparator.new())
+		_left(lst, "🏝️ Угода з капітаном Борщем: острів «%s» за %s 💰 (у тебе %s)" % [Island.name_of(), Politics.fmt(Island.PRICE), Politics.fmt(int(p.gold))], 18, Game.C_GOLD)
+		_left(lst, "   💡 Принеси гроші в будь-яку гавань (вікно гавані в портовому місті). Угода не згорає — капітан чекає в таверні.", 15, Color(1, 1, 1, 0.65))
 	lst.add_child(HSeparator.new())
 	_left(lst, "🏘️ Прохання містян (%d/%d) — беруть у тавернах · виконано всього: %d" % [s.side.size(), Saga.SIDE_MAX, int(s.side_done)], 18, Game.C_GOLD)
 	if s.side.is_empty():
@@ -5013,6 +5026,9 @@ func _island_block(v: VBoxContainer, t: Dictionary) -> void:
 			if not _err(Island.proclaim(world.wd)):
 				toast("👑 Острівне королівство «%s» проголошено! Ти — король(ева) хвиль." % Island.name_of(), Game.C_GOLD, 7.0)
 				open_town_panel(t))
+	if Travel.has_ship():
+		_small_btn(_row(v), "⛵ Вийти в море на «%s» (вільне плавання)" % Travel.ship().name, func(): _err(world.set_sail(t)))
+		return
 	var land := Island.landing(world.wd)
 	var hs: Array = Travel.harbors(world.wd)
 	hs.sort_custom(func(a, b): return Vector2(int(a.x) - land.x, int(a.y) - land.y).length() < Vector2(int(b.x) - land.x, int(b.y) - land.y).length())
@@ -5315,3 +5331,15 @@ func open_threats() -> void:
 	var close := _button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0])
 	close.grab_focus.call_deferred()
+
+
+## v0.39: викуп острова в гавані (квест після події «Острів у тумані»).
+func _island_offer_row(v: VBoxContainer, b: Dictionary) -> void:
+	if not Island.offered():
+		return
+	var p := Player.ensure(Game.state)
+	_small_btn(_row(v), "🏝️ Викупити острів «%s» у капітана Борща — %s 💰" % [Island.name_of(), Politics.fmt(Island.PRICE)], func():
+		if not _err(Island.buy(world.wd)):
+			Audio.sfx("horn")
+			banner("🏝️ Острів твій!", "«%s» — велика суша з підземеллям і кришталевою шахтою. Пливи туди на своєму кораблі!" % Island.name_of())
+			open_harbor(b), int(p.gold) < Island.PRICE)
