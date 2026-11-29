@@ -46,8 +46,8 @@ const ICONS := {
 	"Дім": "🏠", "Город": "🌱", "Скриня": "🧰", "Кухня": "🍳", "Бібліотека": "📚", "Майстерня": "🔨", "Алхімічна лабораторія": "⚗️",
 	"Оранжерея": "🌱", "Льох": "🛢️", "Садиба": "🏰", "Ферма": "🌾", "Лісопильня": "🪵", "Каменоломня": "🪨", "Корчма": "🍺",
 	"Торжок": "💰", "Каплиця Люмі": "⛪", "Казарма": "🛡️",
-	"Ліжко": "🛏️", "Камін": "🔥", "Шафа": "🚪", "Кухонна піч": "🍳", "Стіл": "📜", "Книжкова шафа": "📚", "Верстак": "🔨",
-	"Алхімічний стіл": "⚗️", "Колиска": "👶", "Вазон": "🪴",
+	"Ліжко": "🛏️", "Камін": "🔥", "Шафа": "🚪", "Кухонна піч": "🍳", "Робочий стіл": "🗄️", "Верстак": "🔨", "Ювелірний стіл": "💍",
+	"Алхімічний стіл": "⚗️", "Колиска": "👶", "Контора": "🗄️", "Погріб": "🛢️", "Курник": "🐔", "Пасіка": "🐝", "Тренувальний двір": "🎯", "Вольєр": "🐾",
 }
 
 var world
@@ -77,6 +77,7 @@ var walled := false            # кам'яні мури по краю (міст�
 var props: Array = []          # [вид, Vector2 px] — ліхтарі, лавки, бочки, ящики, клумби, вози
 var chimneys: Array = []       # позиції димарів (заповнює MapLayer, дим малює AnimLayer)
 var anim_layer: Node2D
+var _bg_t := 0.0
 
 
 func setup(w, barony: Dictionary, m := "town") -> void:
@@ -207,9 +208,10 @@ func _layout_home() -> void:
 	plaza = Rect2i(W / 2 - 3, H / 2 - 1, 6, 3)
 	gate = Vector2i(W / 2, H - 1)
 	var lvl := int(h.get("lvl", 0))
-	var names: Array = ["Дім", "Скриня", "Кухня"]
-	for k in h.get("annex", []):
-		names.append(Estate.ANNEXES[k].name)
+	var names: Array = ["Дім"]
+	for k in Estate.house().get("annex", []):
+		if Estate.ANNEXES.has(k):
+			names.append(Estate.ANNEXES[k].name)
 	var main := Rect2i(W / 2 - 4 - lvl / 2, 2, 8 + lvl, 5 + mini(lvl, 2))
 	plaza = Rect2i(W / 2 - 2, mini(H - 5, main.end.y + 7), 4, 2)
 	buildings.append({"name": "Дім", "rect": main, "door": Vector2i(main.position.x + main.size.x / 2, main.end.y), "wall": Color("#f4ead8")})
@@ -222,7 +224,7 @@ func _layout_home() -> void:
 		si += 1
 		buildings.append({"name": n, "rect": r, "door": Vector2i(r.position.x + 2, r.end.y), "wall": Color("#efe2cf")})
 	# город — грядки під домом, скільки дозволяє рівень дому
-	var np: int = Estate.HOUSE_LEVELS[lvl].plots
+	var np: int = Estate.plots_cap()
 	for i in np:
 		fields.append(Rect2i(W / 2 - np + i * 2, main.end.y + 2, 1, 3))
 	buildings.append({"name": "Город", "rect": Rect2i(W / 2 - np, main.end.y + 2, np * 2, 3), "door": Vector2i(W / 2, main.end.y + 5), "wall": Color.TRANSPARENT, "field": true})
@@ -255,6 +257,10 @@ func _layout_land() -> void:
 	var tier := int(L.get("tier", 0))
 	var keep := Rect2i(W / 2 - 4 - tier, 1, 8 + tier * 2, 5 + mini(tier, 2))
 	buildings.append({"name": "Садиба", "rect": keep, "door": Vector2i(keep.position.x + keep.size.x / 2, keep.end.y), "wall": Color("#d9cdb8") if tier < 2 else Color("#b9b2a8")})
+	var office := Rect2i(keep.end.x + 2, 2, 4, 3)
+	if office.end.x >= W - 1:
+		office = Rect2i(keep.position.x - 6, 2, 4, 3)
+	buildings.append({"name": "Контора", "rect": office, "door": Vector2i(office.position.x + 2, office.end.y), "wall": Color("#efe2cf")})
 	var slots: Array = []
 	var x := 2
 	while x + 5 < W - 1:
@@ -303,27 +309,22 @@ func _layout_land() -> void:
 
 ## Кімната дому: меблі вздовж стін; кожна — «будівля» з точкою взаємодії перед нею.
 func _layout_interior() -> void:
-	var h := Estate.house()
-	var an: Array = h.get("annex", [])
 	gate = Vector2i(W / 2, H - 1)
 	plaza = Rect2i(W / 2 - 1, H / 2 + 1, 2, 1)
 	var add := func(name: String, r: Rect2i) -> void:
 		buildings.append({"name": name, "rect": r, "door": Vector2i(r.position.x + r.size.x / 2, r.end.y), "wall": Color.WHITE})
+	# кожна річ має свою дію й ніде не повторюється: спальня ліворуч, кухня праворуч, ремесла внизу, робочий стіл посередині
 	add.call("Ліжко", Rect2i(1, 3, 3, 3))
-	add.call("Камін", Rect2i(W / 2 - 1, 1, 3, 2))
 	add.call("Шафа", Rect2i(4, 2, 2, 2))
+	add.call("Камін", Rect2i(W / 2 - 1, 1, 3, 2))
 	add.call("Скриня", Rect2i(W - 3, 3, 2, 1))
 	add.call("Кухонна піч", Rect2i(W - 3, 6, 2, 2))
-	add.call("Стіл", Rect2i(W / 2, H / 2 - 1, 3, 2))
-	if an.has("library"):
-		add.call("Книжкова шафа", Rect2i(W / 2 - 4, 1, 2, 2))
-	if an.has("workshop"):
-		add.call("Верстак", Rect2i(1, H - 4, 3, 2))
-	if an.has("lab"):
-		add.call("Алхімічний стіл", Rect2i(W - 4, H - 4, 3, 2))
+	add.call("Робочий стіл", Rect2i(W / 2 - 1, H / 2 - 1, 3, 2))
+	add.call("Верстак", Rect2i(1, H - 4, 3, 2))
+	add.call("Ювелірний стіл", Rect2i(W / 2 - 1, H - 4, 2, 2))
+	add.call("Алхімічний стіл", Rect2i(W - 4, H - 4, 3, 2))
 	if not Family.st().kids.is_empty():
 		add.call("Колиска", Rect2i(4, 6, 2, 1))
-	add.call("Вазон", Rect2i(W / 2 + 3, 1, 1, 2))
 	var rng := Rng.new((int(b.id) * 31 + 3) & Rng.M32)
 	var fam := Family.st()
 	if not fam.spouse.is_empty():
@@ -440,8 +441,12 @@ func _add_lamps() -> void:
 func _process(delta: float) -> void:
 	if done:
 		return
-	if not world.hud.is_modal() and not Game.selftest:
+	if not Game.selftest:
 		Game.state.minutes = float(Game.state.minutes) + delta * float(Game.settings.get("time_flow", 8.0))
+		_bg_t -= delta
+		if _bg_t <= 0.0:
+			_bg_t = 1.0
+			world.tick_world_bg()
 	var h := Game.hour_of(Game.state.minutes)
 	daylight.color = Game.daylight(h)
 	var night := h < 6.0 or h >= 19.0

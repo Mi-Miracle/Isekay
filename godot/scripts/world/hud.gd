@@ -1451,11 +1451,7 @@ func _bag_col(p: Dictionary, town: Dictionary) -> VBoxContainer:
 			_inv_sel = -1
 			Audio.sfx("buy", -6.0)
 			open_inventory(town))
-		if not town.is_empty():
-			_small_btn(ar, "💰 Продати %d" % int(int(it.price) * 0.4), func():
-				Player.sell(p, idx)
-				_inv_sel = -1
-				open_inventory(town))
+		col.add_child(Game.make_label("Продати речі можна лише на ринку (міста, столиці, порти).", 13, Color(1, 1, 1, 0.45), 2))
 	elif _inv_slot != "" and p.gear.get(_inv_slot) is Dictionary:
 		var cur: Dictionary = p.gear[_inv_slot]
 		col.add_child(Game.make_label("Одягнено:", 15, Color(1, 1, 1, 0.6), 2))
@@ -1616,18 +1612,28 @@ func open_service(b: Dictionary, name: String) -> void:
 			open_settlement(b)
 		"Шахта":
 			world.enter_dungeon(world.mine_info(b))
-		"Мій дім", "Дім", "Город", "Бібліотека", "Оранжерея":
+		"Мій дім", "Дім":
 			open_house(b)
+		"Город":
+			open_garden(b)
+		"Робочий стіл":
+			open_office(b, "house")
+		"Контора":
+			open_office(b, "land")
+		"Бібліотека", "Оранжерея", "Погріб", "Курник", "Пасіка", "Тренувальний двір", "Вольєр":
+			for ak in Estate.ANNEXES:
+				if Estate.ANNEXES[ak].name == name:
+					open_annex(b, ak)
+		"Ювелірний стіл":
+			open_jeweler(b)
 		"Мої землі", "Садиба":
 			open_land(b)
-		"Скриня", "Льох":
+		"Скриня":
 			open_stash(b)
 		"Ліжко":
 			world.rest_until_morning()
 			toast(Estate.sleep_home(), Color("#c9e4ff"), 5.0)
 			set_player(Player.short(Player.ensure(Game.state)))
-		"Стіл", "Книжкова шафа":
-			open_house(b)
 		"Камін":
 			var pp := Player.ensure(Game.state)
 			pp.hp = minf(Player.max_hp(pp), float(pp.hp) + Player.max_hp(pp) * 0.25)
@@ -1642,10 +1648,7 @@ func open_service(b: Dictionary, name: String) -> void:
 			open_lab(b)
 		"Колиска":
 			open_family()
-		"Вазон":
-			toast("🪴 Вазон. Ти його поливаєш. Він тебе любить. Мовчки.", Color("#9dffb0"))
-		"Майстерня":
-			open_workshop(b)
+
 		"Алхімічна лабораторія":
 			open_lab(b)
 		"Кухня":
@@ -1968,6 +1971,44 @@ func _backpack_row(v: VBoxContainer, b: Dictionary, name: String) -> void:
 		bt.tooltip_text = Items.tooltip(it, cur)
 
 
+## Скупщик на ринку: продаж речей із сумки (лише тут).
+func open_sell(b: Dictionary) -> void:
+	var p := Player.ensure(Game.state)
+	var pv := _vbox_panel("💰 Скупщик · ринок %s" % b.name, 980)
+	var v: VBoxContainer = pv[1]
+	_info(v, "Скупщик примружується: «Беру все. Плачу чесно — 40% ціни. Ну, майже чесно.» · 💰 %d · сумка %d/%d" % [int(p.gold), p.bag.size(), Player.bag_max(p)], 16, Color("#ffd6ec"))
+	var lst := _scroll_list(v, 470)
+	if p.bag.is_empty():
+		_left(lst, "Сумка порожня. Скупщик сумно зітхає.", 16, Color(1, 1, 1, 0.55))
+	for i in p.bag.size():
+		var it: Dictionary = p.bag[i]
+		var r := _row(lst)
+		var l := _item_label(it, 15)
+		l.custom_minimum_size.x = 700
+		l.tooltip_text = Items.tooltip(it, p.gear.get(it.slot))
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
+		r.add_child(l)
+		var idx: int = i
+		_small_btn(r, "Продати %d 💰" % int(int(it.price) * 0.4), func():
+			Player.sell(p, idx)
+			Audio.sfx("coin")
+			open_sell(b))
+	var r2 := _row(v)
+	var junk: Array = p.bag.filter(func(x): return int(x.rarity) == 0 and Items.power(x) <= Items.power(p.gear.get(x.slot)))
+	_small_btn(r2, "🗑️ Продати весь мотлох (%d)" % junk.size(), func():
+		var g0 := int(p.gold)
+		for k in range(p.bag.size() - 1, -1, -1):
+			var x: Dictionary = p.bag[k]
+			if int(x.rarity) == 0 and Items.power(x) <= Items.power(p.gear.get(x.slot)):
+				Player.sell(p, k)
+		toast("Мотлох продано: +%d 💰" % (int(p.gold) - g0), Game.C_GOLD)
+		open_sell(b), junk.is_empty())
+	_small_btn(r2, "Назад", func(): open_market(b))
+	var c := _small_btn(r2, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.4)
+	c.grab_focus.call_deferred()
+
+
 func open_market(b: Dictionary) -> void:
 	var p := Player.ensure(Game.state)
 	var pv := _vbox_panel("Ринок", 760)
@@ -1990,7 +2031,11 @@ func open_market(b: Dictionary) -> void:
 		var got := Player.sell_ore(p)
 		toast("Руду продано за %d 💰." % got if got > 0 else "Руди немає.", Game.C_GOLD)
 		open_market(b))
-	_button(h, "🎒 Продати речі", func(): open_inventory(b))
+	_button(h, "🌿 Продати трави (%d 💰)" % Estate.herb_value(p), func():
+		var hv := Estate.sell_herbs(p)
+		toast("🌿 Трави й городину продано за %d 💰." % hv if hv > 0 else "Трав немає.", Game.C_GOLD)
+		open_market(b))
+	_button(h, "🎒 Продати речі", func(): open_sell(b))
 	var c := _button(h, "Вийти", close_overlay)
 	_show_overlay(pv[0], 0.35)
 	c.grab_focus.call_deferred()
@@ -2497,78 +2542,162 @@ func open_estate_agent(b: Dictionary) -> void:
 	c.grab_focus.call_deferred()
 
 
-## Дім. b — поселення, де зараз герой ({} — дивимось здалеку: лише перегляд).
+## Дім (H): лише огляд — що росте, що збудовано, що можна зробити сьогодні. Усе робиться на місці:
+## город — на подвір'ї, будівництво — за робочим столом у домі, ремесла — за столами в домі.
 func open_house(b: Dictionary) -> void:
 	var h := Estate.house()
 	if h.is_empty():
 		toast("У тебе ще немає дому. Купи в «Маєтках» будь-якого містечка.", Color(1, 1, 1, 0.8))
 		return
-	var here: bool = not b.is_empty() and int(b.id) == int(h.barony)
 	var p := Player.ensure(Game.state)
 	var HL: Dictionary = Estate.HOUSE_LEVELS[int(h.lvl)]
 	var hb: Dictionary = world.wd.baronies[int(h.barony)]
-	var pv := _vbox_panel("%s у %s" % [HL.name, hb.name], 940)
+	var pv := _vbox_panel("🏠 %s у %s" % [HL.name, hb.name], 940)
 	var v: VBoxContainer = pv[1]
 	_info(v, HL.desc, 16, Color("#ffd6ec"))
-	if not here:
-		_info(v, "Ти далеко від дому. Керувати можна лише на місці (Мій дім у %s)." % hb.name, 16, Color("#ffb3b3"))
 	_info(v, "💰 %d · Трави: %s · Ремесла: %s" % [int(p.gold), _herbs_text(p), _prof_text()], 16, Game.C_GOLD)
-	# город
+	_info(v, "🌱 Город (%d/%d): %s" % [h.plots.size(), Estate.plots_cap(), _plots_text(h)], 17)
+	var an: Array = h.annex.map(func(k): return "%s %s" % [Estate.ANNEXES[k].icon, Estate.ANNEXES[k].name])
+	_info(v, "🏗️ Прибудови на подвір'ї (%d/%d): %s" % [h.annex.size(), int(HL.annex), ", ".join(PackedStringArray(an)) if not an.is_empty() else "немає"], 17)
+	var ready: Array = []
+	for k in h.annex:
+		if k in ["cellar", "coop", "training", "kennel", "library"] and not Estate.done_today(k):
+			ready.append(Estate.ANNEXES[k].icon)
+		elif k == "apiary" and not Estate.done_today("apiary", false, 2):
+			ready.append("🐝")
+	if not ready.is_empty():
+		_info(v, "✨ Сьогодні чекають на тебе: %s" % " ".join(PackedStringArray(ready)), 17, Color("#9dffb0"))
+	_info(v, "Як усе влаштовано: у домі — ліжко, камін, шафа, скриня, піч, верстак, ювелірний і алхімічний столи та 🗄️ робочий стіл (будівництво). На подвір'ї — город і прибудови.", 15, Color(1, 1, 1, 0.6))
+	var c := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.4)
+	_overlay_music("home")
+	c.grab_focus.call_deferred()
+
+
+func _plots_text(h: Dictionary) -> String:
 	var plots_txt: Array = []
 	for pl in h.plots:
 		var C: Dictionary = Estate.CROPS[pl.crop]
 		var left := Estate.grow_days(pl.crop) - (Estate.today() - int(pl.day))
 		plots_txt.append("%s %s%s" % [C.icon, C.name, " — достигло!" if left <= 0 else " — ще %.1f дн." % left])
-	_info(v, "🌱 Город (%d/%d): %s" % [h.plots.size(), int(HL.plots), ", ".join(PackedStringArray(plots_txt)) if not plots_txt.is_empty() else "порожньо"], 17)
-	if here:
-		var r := _row(v)
-		for k in Estate.CROPS:
-			var C: Dictionary = Estate.CROPS[k]
-			if C.get("wild", false):
-				continue
-			_small_btn(r, "Посадити %s %s (%d💰)" % [C.icon, C.name, int(C.seed)], func():
-				if not _err(Estate.plant(k)):
-					open_house(b))
-		_small_btn(r, "🧺 Зібрати врожай", func():
-			toast(Estate.harvest(), Color("#7dff9a"), 5.0)
-			open_house(b))
-	# прибудови
-	var an: Array = h.annex.map(func(k): return "%s %s" % [Estate.ANNEXES[k].icon, Estate.ANNEXES[k].name])
-	_info(v, "🏗️ Прибудови (%d/%d): %s" % [h.annex.size(), int(HL.annex), ", ".join(PackedStringArray(an)) if not an.is_empty() else "немає"], 17)
-	if here:
-		var r2 := _row(v)
-		for k in Estate.ANNEXES:
-			if h.annex.has(k):
-				continue
-			var A: Dictionary = Estate.ANNEXES[k]
-			var bt := _small_btn(r2, "%s %s (%d💰)" % [A.icon, A.name, int(A.cost)], func():
-				if not _err(Estate.build_annex(k)):
-					toast("Збудовано: %s!" % A.name, Game.C_GOLD)
-					open_house(b))
-			bt.tooltip_text = A.desc
-	if here:
-		var r3 := _row(v)
-		_small_btn(r3, "🛏️ Спати вдома", func():
-			world.rest_until_morning()
-			toast(Estate.sleep_home(), Game.C_GOLD, 5.0)
-			close_overlay())
-		_small_btn(r3, "📦 Скриня (%d/%d)" % [h.stash.size(), Estate.stash_cap()], func(): open_stash(b))
-		_small_btn(r3, "🍳 Кухня", func(): open_kitchen(b))
-		if h.annex.has("workshop"):
-			_small_btn(r3, "🔨 Майстерня", func(): open_workshop(b))
-			_small_btn(r3, "💍 Ювелірний стіл", func(): open_jeweler(b))
-		if h.annex.has("lab"):
-			_small_btn(r3, "⚗️ Лабораторія", func(): open_lab(b))
+	return ", ".join(PackedStringArray(plots_txt)) if not plots_txt.is_empty() else "порожньо"
+
+
+## Город на подвір'ї: посадити будь-яку культуру, зібрати врожай.
+func open_garden(b: Dictionary) -> void:
+	var h := Estate.house()
+	var p := Player.ensure(Game.state)
+	var pv := _vbox_panel("🌱 Город · фермерство %d" % Estate.prof_lvl("farming"), 980)
+	var v: VBoxContainer = pv[1]
+	_info(v, "Грядки (%d/%d): %s" % [h.plots.size(), Estate.plots_cap(), _plots_text(h)], 17)
+	_info(v, "💰 %d · Зібрано: %s" % [int(p.gold), _herbs_text(p)], 16, Game.C_GOLD)
+	var r := _row(v)
+	for k in Estate.CROPS:
+		var C: Dictionary = Estate.CROPS[k]
+		var bt := _small_btn(r, "%s %s (%d💰, %d дн.)" % [C.icon, C.name, int(C.seed), int(Estate.grow_days(k))], func():
+			if not _err(Estate.plant(k)):
+				open_garden(b), Estate.prof_lvl("farming") < int(C.lvl))
+		if Estate.prof_lvl("farming") < int(C.lvl):
+			bt.tooltip_text = "Потрібне фермерство %d рівня" % int(C.lvl)
+	var r2 := _row(v)
+	_small_btn(r2, "🧺 Зібрати врожай", func():
+		toast(Estate.harvest(), Color("#7dff9a"), 5.0)
+		open_garden(b))
+	_small_btn(r2, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.4)
+
+
+## Робочий стіл (у домі) / Контора (у землях): тут і лише тут — будівництво й розширення.
+func open_office(b: Dictionary, kind: String = "house") -> void:
+	var p := Player.ensure(Game.state)
+	var pv := _vbox_panel("🗄️ %s" % ("Робочий стіл — будівництво дому" if kind == "house" else "Контора — будівництво земель"), 1000)
+	var v: VBoxContainer = pv[1]
+	_info(v, "Креслення, рахунки, печатка й чорнильниця, яку ти вже двічі перекинув(ла). 💰 %d" % int(p.gold), 16, Color("#ffd6ec"))
+	if kind == "house":
+		var h := Estate.house()
+		var HL: Dictionary = Estate.HOUSE_LEVELS[int(h.lvl)]
+		_info(v, "🏠 %s · прибудов %d/%d · скриня %d місць · грядок %d" % [HL.name, h.annex.size(), int(HL.annex), Estate.stash_cap(), Estate.plots_cap()], 17, Game.C_GOLD)
 		if int(h.lvl) < Estate.HOUSE_LEVELS.size() - 1:
 			var NX: Dictionary = Estate.HOUSE_LEVELS[int(h.lvl) + 1]
-			_small_btn(r3, "⬆️ Розширити до «%s» (%d💰)" % [NX.name, int(NX.cost)], func():
+			var r0 := _row(v)
+			_small_btn(r0, "⬆️ Розширити до «%s» (%d💰): +грядки, +скриня, +місце для прибудови" % [NX.name, int(NX.cost)], func():
 				if not _err(Estate.upgrade_house()):
-					toast("🏠 Тепер у тебе %s!" % NX.name, Game.C_GOLD, 5.0)
-					open_house(b))
-	var c := _button(v, "Вийти", close_overlay)
+					toast("🏠 Тепер у тебе %s! Зайди надвір — подивись." % NX.name, Game.C_GOLD, 5.0)
+					open_office(b, kind))
+		_info(v, "Прибудови на подвір'ї:", 17)
+		for k in Estate.ANNEXES:
+			var A: Dictionary = Estate.ANNEXES[k]
+			var has: bool = h.annex.has(k)
+			var r := _row(v)
+			_info(r, "%s %s — %s" % [A.icon, A.name, A.desc], 15, Color(1, 1, 1, 0.55) if has else Color.WHITE).custom_minimum_size.x = 720
+			_small_btn(r, "✅ Є" if has else "Збудувати %d💰" % int(A.cost), func():
+				if not _err(Estate.build_annex(k)):
+					toast("Збудовано: %s %s!" % [A.icon, A.name], Game.C_GOLD)
+					open_office(b, kind), has)
+	else:
+		var L := Estate.land()
+		if L.is_empty():
+			_info(v, "Земель ще немає.", 17)
+		else:
+			var T: Dictionary = Estate.LAND_TIERS[int(L.tier)]
+			_info(v, "🏰 %s «%s» · ділянок %d/%d · 🪵 %d · 🪨 %d · 💰 у казні %d" % [T.name, L.name, L.bld.size(), int(T.lots), int(L.wood), int(L.stone), int(L.gold)], 17, Game.C_GOLD)
+			for k in Estate.LAND_BUILD:
+				var B: Dictionary = Estate.LAND_BUILD[k]
+				var r := _row(v)
+				_info(r, "%s %s — %s" % [B.icon, B.name, B.desc], 15).custom_minimum_size.x = 640
+				_small_btn(r, "%d💰%s%s" % [int(B.gold), " %d🪵" % int(B.wood) if int(B.wood) > 0 else "", " %d🪨" % int(B.stone) if int(B.stone) > 0 else ""], func():
+					if not _err(Estate.build_land(k)):
+						toast("Збудовано: %s!" % B.name, Game.C_GOLD)
+						open_office(b, kind))
+			if int(L.tier) < Estate.LAND_TIERS.size() - 1:
+				var NX2: Dictionary = Estate.LAND_TIERS[int(L.tier) + 1]
+				var r3 := _row(v)
+				_small_btn(r3, "⬆️ До «%s» (%d💰, %d🪨, ранг %s)" % [NX2.name, int(NX2.cost), 20 * (int(L.tier) + 1), Guild.RANKS[int(NX2.rank)]], func():
+					if not _err(Estate.upgrade_land()):
+						toast("🏰 Твої землі тепер — %s!" % NX2.name, Game.C_GOLD, 6.0)
+						open_office(b, kind))
+	var c := _button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.4)
-	_overlay_music("home")
 	c.grab_focus.call_deferred()
+
+
+## Бібліотека: раз на день — одна книга.
+func open_library(b: Dictionary) -> void:
+	var pv := _vbox_panel("📚 Бібліотека", 900)
+	var v: VBoxContainer = pv[1]
+	var read := Estate.done_today("library")
+	_info(v, "Пахне пилом і пригодами. Читати можна одну книгу на день. %s" % ("Сьогодні вже прочитано — приходь завтра." if read else "Що сьогодні?"), 16, Color("#ffd6ec"))
+	for id in Estate.BOOKS:
+		var B: Dictionary = Estate.BOOKS[id]
+		var r := _row(v)
+		_info(r, "%s %s — %s" % [B.icon, B.name, B.desc], 16).custom_minimum_size.x = 640
+		_small_btn(r, "📖 Читати", func():
+			var res := Estate.read_book(id)
+			if res == "🗺️ maps":
+				var ds: Array = world.wd.dungeons.filter(func(d): return not d.get("final", false))
+				var D: Dictionary = ds.pick_random()
+				var cells: Array = []
+				for dy in range(-6, 7):
+					for dx in range(-6, 7):
+						cells.append(clampi(int(D.y) + dy, 0, Defs.H - 1) * Defs.W + clampi(int(D.x) + dx, 0, Defs.W - 1))
+				world.reveal_cells(cells, 255)
+				res = "🗺️ На старій мапі позначено «%s». Туман навколо розвіявся." % D.name
+			toast(res, Game.C_GOLD, 6.0)
+			open_library(b), read)
+	var c := _button(v, "Закрити", close_overlay)
+	_show_overlay(pv[0], 0.4)
+	c.grab_focus.call_deferred()
+
+
+## Прибудова на подвір'ї: своя щоденна дія.
+func open_annex(b: Dictionary, key: String) -> void:
+	if key == "library":
+		open_library(b)
+		return
+	var A: Dictionary = Estate.ANNEXES[key]
+	var res := Estate.annex_action(key)
+	_simple_panel("%s %s" % [A.icon, A.name], "%s\n\n%s" % [res, A.desc], b)
+	set_player(Player.short(Player.ensure(Game.state)))
 
 
 func _herbs_text(p: Dictionary) -> String:
@@ -2626,7 +2755,7 @@ func open_stash(b: Dictionary) -> void:
 					h.stash.remove_at(i)
 				open_stash(b))
 			lst.add_child(bt)
-	_button(v, "Назад", func(): open_house(b))
+	_button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.4)
 
 
@@ -2652,7 +2781,7 @@ func open_workshop(b: Dictionary) -> void:
 					toast("🔨 Викувано: %s%s" % [res.item.name, (" · " + res.msg) if res.msg != "" else ""], Items.RARITY[int(res.item.rarity)].col, 5.0)
 					open_workshop(b)
 			_small_btn(r, "Кувати: %s" % Items.SLOT_NAME[sl], do_forge, have < int(F.need))
-	_button(v, "Назад", func(): open_house(b))
+	_button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.4)
 
 
@@ -2675,7 +2804,7 @@ func open_lab(b: Dictionary) -> void:
 			toast("⚗️ " + Estate.brew(k), Color("#c9a7ff"))
 			open_lab(b)
 		_small_btn(r, "Зварити", do_brew, not Estate.can_brew(k))
-	_button(v, "Назад", func(): open_house(b))
+	_button(v, "Закрити", close_overlay)
 	_show_overlay(pv[0], 0.4)
 
 
@@ -2717,14 +2846,7 @@ func open_land(b: Dictionary) -> void:
 	var bl: Array = L.bld.map(func(k): return "%s %s" % [Estate.LAND_BUILD[k].icon, Estate.LAND_BUILD[k].name])
 	_info(v, "Ділянки (%d/%d): %s" % [L.bld.size(), int(T.lots), ", ".join(PackedStringArray(bl)) if not bl.is_empty() else "порожньо"], 17)
 	if here:
-		var r := _row(v)
-		for k in Estate.LAND_BUILD:
-			var B: Dictionary = Estate.LAND_BUILD[k]
-			var bt := _small_btn(r, "%s %s (%d💰%s%s)" % [B.icon, B.name, int(B.gold), " %d🪵" % int(B.wood) if int(B.wood) > 0 else "", " %d🪨" % int(B.stone) if int(B.stone) > 0 else ""], func():
-				if not _err(Estate.build_land(k)):
-					toast("Збудовано: %s!" % B.name, Game.C_GOLD)
-					open_land(b))
-			bt.tooltip_text = B.desc
+		_info(v, "Будівництво й розширення — у 🗄️ Конторі на твоїх землях.", 15, Color(1, 1, 1, 0.6))
 		var r2 := _row(v)
 		_small_btn(r2, "💰 Забрати казну (%d)" % int(L.gold), func():
 			toast("Забрано %d 💰 з казни земель." % Estate.collect_land(), Game.C_GOLD)
@@ -2733,12 +2855,6 @@ func open_land(b: Dictionary) -> void:
 			var m := Estate.invite_settlers()
 			toast(m, Color("#a8f0c0") if m.begins_with("Глашатаї рознесли") else Color("#ffb3b3"), 5.0)
 			open_land(b))
-		if int(L.tier) < Estate.LAND_TIERS.size() - 1:
-			var NX: Dictionary = Estate.LAND_TIERS[int(L.tier) + 1]
-			_small_btn(r2, "⬆️ До «%s» (%d💰, %d🪨, ранг %s)" % [NX.name, int(NX.cost), 20 * (int(L.tier) + 1), Guild.RANKS[int(NX.rank)]], func():
-				if not _err(Estate.upgrade_land()):
-					toast("🏰 Твої землі тепер — %s!" % NX.name, Game.C_GOLD, 6.0)
-					open_land(b))
 	var c := _button(v, "Вийти", close_overlay)
 	_show_overlay(pv[0], 0.4)
 	c.grab_focus.call_deferred()
@@ -3412,11 +3528,12 @@ func open_pets() -> void:
 	else:
 		var who: String = Pets.active(p) if Pets.active(p) != "" else str(own.keys()[0])
 		_info(v, "Активний пітомець ходить з тобою в підземелля, б'ється й росте в рівнях (до %d). %s" % [Pets.MAX_LVL, Pets.PET_LINES[randi() % Pets.PET_LINES.size()] % Pets.info(who).name], 16, Color(1, 1, 1, 0.75))
+	var plist := _scroll_list(v, 520)
 	for id in own:
 		var P := Pets.info(id)
 		var S: Dictionary = own[id]
 		var cur: bool = Pets.active(p) == id
-		var r := _row(v)
+		var r := _row(plist)
 		var l := Game.make_label("%s %s — рів. %d (%d/%d) · %s · сила ×%.2f%s\n%s" % [P.icon, P.name, int(S.lvl), int(S.xp), Pets.xp_need(int(S.lvl)), Pets.ROLES[P.role].name, Pets.power(p, id), "  ✅ з тобою" if cur else "", P.desc], 16, Game.C_GOLD if cur else Color.WHITE, 3)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.custom_minimum_size.x = 760
@@ -3749,6 +3866,16 @@ func open_cheats() -> void:
 		for i in 20:
 			Player.add_xp(p, Player.xp_need(int(p.lvl)) - int(p.xp))
 		done.call("Рівень %d!" % int(p.lvl)))
+	_small_btn(r1, "🎖️ Ранг гільдії +1", func():
+		var g := Guild.state()
+		g.registered = true
+		var ri := Guild.rank_i(g)
+		if ri < Guild.RANKS.size() - 1:
+			g.points = maxi(int(g.points), Guild.RANK_POINTS[ri + 1])
+			toast("🎖️ Ранг гільдії: %s — %s" % [Guild.RANKS[ri + 1], Guild.RANK_TITLES[ri + 1]], Game.C_GOLD)
+		else:
+			toast("Вже ранг S. Далі — тільки ранг «Люмі».", Game.C_GOLD)
+		open_cheats())
 	_small_btn(r1, "💰 +10 000", func():
 		p.gold = int(p.gold) + 10000
 		done.call("Податкова нічого не дізнається"))

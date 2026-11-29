@@ -467,7 +467,7 @@ static func furniture_piece(ci: CanvasItem, r: Rect2, name: String, T: float, ni
 			ci.draw_circle(r.position + Vector2(r.size.x * 0.3, r.size.y * 0.22), 6, Color("#3a3a40"))
 			ci.draw_circle(r.position + Vector2(r.size.x * 0.7, r.size.y * 0.22), 6, Color("#3a3a40"))
 			ci.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.6, -10), Vector2(12, 10)), Color("#8a8478"))
-		"Стіл":
+		"Робочий стіл":
 			ci.draw_rect(Rect2(r.position + Vector2(0, r.size.y * 0.2), Vector2(r.size.x, r.size.y * 0.55)), Color("#8a5a2e"))
 			ci.draw_rect(Rect2(r.position + Vector2(0, r.size.y * 0.2), Vector2(r.size.x, 4)), Color("#a8743a"))
 			ci.draw_circle(r.get_center() + Vector2(-8, -2), 5, Color("#f4ead8"))
@@ -498,6 +498,11 @@ static func furniture_piece(ci: CanvasItem, r: Rect2, name: String, T: float, ni
 				var fp := r.position + Vector2(10 + i * (r.size.x - 20) / 3.0, r.size.y * 0.3)
 				ci.draw_circle(fp, 6, [Color("#7dff9a"), Color("#c9a7ff"), Color("#ff9a7a"), Color("#7ad0ff")][i])
 				ci.draw_rect(Rect2(fp + Vector2(-2, -12), Vector2(4, 8)), Color(1, 1, 1, 0.6))
+		"Ювелірний стіл":
+			ci.draw_rect(Rect2(r.position + Vector2(0, r.size.y * 0.35), Vector2(r.size.x, r.size.y * 0.45)), Color("#6a4a7a"))
+			ci.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.15, r.size.y * 0.15), Vector2(r.size.x * 0.3, r.size.y * 0.2)), Color("#c9c2b4"))
+			for i in 3:
+				ci.draw_colored_polygon(PackedVector2Array([r.position + Vector2(r.size.x * (0.55 + i * 0.13), r.size.y * 0.3), r.position + Vector2(r.size.x * (0.6 + i * 0.13), r.size.y * 0.2), r.position + Vector2(r.size.x * (0.65 + i * 0.13), r.size.y * 0.3), r.position + Vector2(r.size.x * (0.6 + i * 0.13), r.size.y * 0.38)]), [Color("#7ad0ff"), Color("#ff7aa8"), Color("#7dff9a")][i])
 		"Шафа":
 			ci.draw_rect(r, Color("#7a4e2c"))
 			ci.draw_line(Vector2(r.get_center().x, r.position.y + 4), Vector2(r.get_center().x, r.end.y - 4), Color("#4a3020"), 2)

@@ -11,12 +11,25 @@ const HOUSE_LEVELS := [
 	{"name": "Палац", "cost": 12000, "plots": 8, "stash": 48, "annex": 5, "desc": "Люмі питає, чи можна в гості. Можна."},
 ]
 
+## v0.31: прибудови на подвір'ї — лише те, чого немає в самому домі (столи для ремесел, піч, скриня — усередині).
 const ANNEXES := {
-	"library": {"name": "Бібліотека", "icon": "📚", "cost": 400, "desc": "Після сну вдома +20% досвіду в наступному підземеллі."},
-	"workshop": {"name": "Майстерня", "icon": "🔨", "cost": 450, "desc": "Ковальство: кувати спорядження з руди."},
-	"lab": {"name": "Алхімічна лабораторія", "icon": "⚗️", "cost": 450, "desc": "Алхімія: варити зілля з трав."},
-	"greenhouse": {"name": "Оранжерея", "icon": "🌱", "cost": 500, "desc": "Город росте вдвічі швидше."},
-	"cellar": {"name": "Льох", "icon": "🛢️", "cost": 350, "desc": "+20 місць у скрині."},
+	"library": {"name": "Бібліотека", "icon": "📚", "cost": 400, "desc": "Раз на день — прочитати книгу: досвід, ремесло, знання про монстрів або мапи. Після сну вдома +20% досвіду."},
+	"greenhouse": {"name": "Оранжерея", "icon": "🌿", "cost": 500, "desc": "Город росте вдвічі швидше, а тут ще й +2 тепличні грядки."},
+	"cellar": {"name": "Погріб", "icon": "🛢️", "cost": 350, "desc": "+20 місць у скрині й бабусині соління: щодня банка (+1 зілля)."},
+	"coop": {"name": "Курник", "icon": "🐔", "cost": 300, "desc": "Кури несуть яйця: щодня 3–6 яєць на продаж (золото) і трохи досвіду кулінара."},
+	"apiary": {"name": "Пасіка", "icon": "🐝", "cost": 450, "desc": "Мед раз на два дні: +1 ефір (медовуха для мани) і золото за надлишок."},
+	"training": {"name": "Тренувальний двір", "icon": "🎯", "cost": 600, "desc": "Раз на день — тренування з манекеном: досвід і стаміна."},
+	"kennel": {"name": "Вольєр", "icon": "🐾", "cost": 400, "desc": "Пітомці живуть удома й щодня щось приносять: золото, трави чи навіть річ."},
+}
+
+## Книги бібліотеки (по одній на день).
+const BOOKS := {
+	"heroes": {"name": "«Сто подвигів, що закінчились добре»", "icon": "📕", "desc": "Досвід ×(рівень × 40)."},
+	"smith": {"name": "«Ковальство для чайників»", "icon": "📘", "desc": "+досвід ковальства й ювелірства."},
+	"herbs": {"name": "«Атлас трав і зілля»", "icon": "📗", "desc": "+досвід алхімії, травництва й фермерства."},
+	"cook": {"name": "«Кухня Люмі (неофіційна)»", "icon": "📙", "desc": "+досвід кулінарії й рибальства."},
+	"monsters": {"name": "«Монстри: хто кого їсть»", "icon": "📓", "desc": "+5 записів у бестіарій про випадкового монстра."},
+	"maps": {"name": "«Мапи забутих шляхів»", "icon": "🗺️", "desc": "Відкриває туман навколо випадкового підземелля."},
 }
 
 const CROPS := {
@@ -74,7 +87,122 @@ const LAND_BUILD := {
 
 static func house() -> Dictionary:
 	var h = Game.state.get("house")
-	return h if h is Dictionary else {}
+	if not (h is Dictionary):
+		return {}
+	# міграція: старі майстерня й лабораторія стали столами в домі — замість них тренувальний двір і пасіка
+	var an: Array = h.get("annex", [])
+	for pair in [["workshop", "training"], ["lab", "apiary"]]:
+		var i := an.find(pair[0])
+		if i >= 0:
+			an[i] = pair[1] if not an.has(pair[1]) else "coop"
+	if not (h.get("daily") is Dictionary):
+		h.daily = {}
+	return h
+
+
+## Чи вже робили сьогодні дію key (і позначити, якщо mark).
+static func done_today(key: String, mark := false, every := 1) -> bool:
+	var h := house()
+	var last := int(h.daily.get(key, -999))
+	if today() - last < every:
+		return true
+	if mark:
+		h.daily[key] = today()
+	return false
+
+
+## Дія прибудови на подвір'ї. Повертає текст результату.
+static func annex_action(key: String) -> String:
+	var h := house()
+	var p := Player.ensure(Game.state)
+	if not h.get("annex", []).has(key):
+		return "Ще не збудовано."
+	match key:
+		"cellar":
+			if done_today("cellar", true):
+				return "Сьогоднішню банку вже взято. Бабуся сказала — не жадібнічати."
+			p.potions = int(p.potions) + 1
+			return "🥒 Банка бабусиних солінь! +1 зілля (так, це теж ліки)."
+		"coop":
+			if done_today("coop", true):
+				return "Кури вже знеслися сьогодні. Вони теж мають право на вихідний."
+			var n := randi_range(3, 6)
+			p.gold = int(p.gold) + n * 6
+			var up := prof_xp("cooking", n)
+			return "🥚 Зібрано %d яєць: продано за %d 💰.%s" % [n, n * 6, (" " + up) if up != "" else ""]
+		"apiary":
+			if done_today("apiary", true, 2):
+				return "Бджоли ще працюють. Мед буде раз на два дні."
+			p.ethers = int(p.ethers) + 1
+			p.gold = int(p.gold) + 40
+			return "🍯 Мед! +1 ефір (медовуха для мани) і 40 💰 за надлишок."
+		"training":
+			if done_today("training", true):
+				return "Манекен просить пощади. Завтра."
+			var xp := int(p.lvl) * 35 + 40
+			Player.add_xp(p, xp)
+			if p.has("stamina"):
+				p.stamina = float(p.stamina) + 0.0
+			return "🎯 Година з манекеном: +%d досвіду. Манекен втратив голову. Знову." % xp
+		"kennel":
+			if done_today("kennel", true):
+				return "Пітомці вже приносили сьогодні подарунки. Тепер вони сплять."
+			if Pets.owned(p).is_empty():
+				return "Вольєр порожній. Пітомців купують у зоокрамниці при стайні."
+			var r := randf()
+			if r < 0.5:
+				var g := randi_range(30, 80) + int(p.lvl) * 3
+				p.gold = int(p.gold) + g
+				return "🐾 Пітомці викопали скарб: +%d 💰." % g
+			elif r < 0.85:
+				var crop: String = CROPS.keys().pick_random()
+				herbs(p)[crop] = int(herbs(p).get(crop, 0)) + 2
+				return "🐾 Пітомці принесли %s %s ×2. Звідки — краще не питати." % [CROPS[crop].icon, CROPS[crop].name]
+			var it := Items.make(str(p.cls), int(p.lvl), 2)
+			if Player.give_item(p, it):
+				return "🐾 Пітомці притягли річ: %s! Хтось у сусідньому селі шукає її." % it.name
+			return "🐾 Пітомці принесли річ, але сумка повна."
+		"greenhouse":
+			return "🌿 Теплі ряди: тут город росте вдвічі швидше, а тепличних грядок на 2 більше."
+	return ""
+
+
+static func _ups(a: Array) -> String:
+	var o := ""
+	for x in a:
+		if str(x) != "":
+			o += str(x) + " "
+	return o
+
+
+## Прочитати книгу в бібліотеці (раз на день).
+static func read_book(id: String, wd = null) -> String:
+	var h := house()
+	var p := Player.ensure(Game.state)
+	if not h.get("annex", []).has("library"):
+		return "Бібліотеки ще немає."
+	if done_today("library", false):
+		return "Сьогодні вже читав(ла). Очі злипаються, літери танцюють."
+	done_today("library", true)
+	match id:
+		"heroes":
+			var xp := int(p.lvl) * 40
+			Player.add_xp(p, xp)
+			return "📕 Надихає! +%d досвіду." % xp
+		"smith":
+			return "📘 +25 досвіду ковальства, +15 ювелірства. " + _ups([prof_xp("smith", 25), prof_xp("jewel", 15)]) + "Тепер ти знаєш, де в молота ручка."
+		"herbs":
+			return "📗 +20 досвіду алхімії, +15 травництва й фермерства. " + _ups([prof_xp("alchemy", 20), prof_xp("herbalism", 15), prof_xp("farming", 15)]) + "Трави тебе поважають."
+		"cook":
+			return "📙 +25 досвіду кулінарії, +15 рибальства. " + _ups([prof_xp("cooking", 25), prof_xp("fishing", 15)]) + "Рецепт борщу Люмі — на 40-й сторінці."
+		"monsters":
+			var k: String = DungeonGen.MONSTERS.keys().pick_random()
+			for i in 5:
+				Bestiary.kill(p, k)
+			return "📓 Ти багато дізнався про %s: +5 записів у бестіарій." % DungeonGen.MONSTERS[k].name
+		"maps":
+			return "🗺️ maps"
+	return ""
 
 
 static func land() -> Dictionary:
@@ -149,6 +277,11 @@ static func stash_cap() -> int:
 	return int(HOUSE_LEVELS[int(h.lvl)].stash) + (20 if h.annex.has("cellar") else 0)
 
 
+static func plots_cap() -> int:
+	var h := house()
+	return int(HOUSE_LEVELS[int(h.lvl)].plots) + (2 if h.annex.has("greenhouse") else 0)
+
+
 static func build_annex(key: String) -> String:
 	var h := house()
 	var p := Player.ensure(Game.state)
@@ -182,7 +315,7 @@ static func plant(crop: String) -> String:
 	var h := house()
 	var p := Player.ensure(Game.state)
 	var C: Dictionary = CROPS[crop]
-	if h.plots.size() >= int(HOUSE_LEVELS[int(h.lvl)].plots):
+	if h.plots.size() >= plots_cap():
 		return "Усі грядки зайняті."
 	if prof_lvl("farming") < int(C.lvl):
 		return "Потрібне фермерство %d рівня." % int(C.lvl)

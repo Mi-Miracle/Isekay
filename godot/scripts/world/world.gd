@@ -462,8 +462,8 @@ func _process(delta: float) -> void:
 	if not _ready_done:
 		return
 	_move_hero(delta)
-	# v0.29: світ живе сам — час іде, навіть коли герой стоїть (королівства, армії, герої, демони)
-	if not hero.moving and not Game.selftest:
+	# v0.31: час іде сам і рівно — незалежно від того, йде герой, стоїть чи сидить у місті
+	if not Game.selftest:
 		Game.state.minutes = float(Game.state.minutes) + delta * float(Game.settings.get("time_flow", 8.0))
 	cam.position = hero.position
 	var z := cam.zoom.x
@@ -631,6 +631,12 @@ func _chat_tick(delta: float) -> void:
 
 
 ## Минув день (або кілька) — світ живе далі.
+## Для міст і підземель: світ живе й тоді, коли мапа схована.
+func tick_world_bg() -> void:
+	if _ready_done and wd != null:
+		_tick_days()
+
+
 func _tick_days() -> void:
 	var today := Game.day_of(Game.state.minutes)
 	var n := 0
@@ -826,7 +832,7 @@ func _on_dungeon_done(st: Dictionary, dinfo: Dictionary) -> void:
 	p.elixir = false
 	p.meal = ""
 	p.rested = false
-	Game.state.minutes = float(Game.state.minutes) + (30.0 if dinfo.has("colos") else 120.0 + 60.0 * st.kills / 4.0)
+	# v0.31: час у підземеллі вже пройшов «наживо» (time_flow), окремо не додаємо
 	if dinfo.has("colos"):
 		_on_colos_done(st)
 		save()
@@ -1266,7 +1272,6 @@ func _move_hero(delta: float) -> void:
 		hero.facing = signf(dir.x)
 	if moved:
 		var dist := step.length() / CELL
-		Game.state.minutes = float(Game.state.minutes) + dist * MINUTES_PER_CELL
 		var pl := Player.ensure(Game.state)
 		pl.hp = minf(Player.max_hp(pl), float(pl.hp) + dist * 0.6)
 		pl.mp = minf(Player.max_mp(pl), float(pl.mp) + dist * 0.3)
@@ -1611,9 +1616,9 @@ func _selftest() -> void:
 	var pp := Player.ensure(Game.state)
 	pp.gold = 20000
 	var e1 := Estate.buy_house(tb)
-	Estate.build_annex("lab")
+	Estate.build_annex("coop")
 	Estate.upgrade_house()
-	Estate.build_annex("workshop")
+	Estate.build_annex("library")
 	Estate.plant("healroot")
 	Estate.plant("healroot")
 	Estate.house().plots[0].day = Estate.today() - 5
@@ -1840,6 +1845,7 @@ func _selftest() -> void:
 	await _selftest_v28(tree, pl2)
 	await _selftest_v29(tree, pl2)
 	await _selftest_v30(tree, pl2)
+	await _selftest_v31(tree, pl2)
 	Progress.respec(pl2)
 	pl2.lvl = lv0
 	pl2.learned = []
@@ -2844,3 +2850,61 @@ func _selftest_v30(tree: SceneTree, pl: Dictionary) -> void:
 		Game.state.erase("house")
 	Selftest.step("v30_content", god_prev.contains("god_") and god_real.contains("goblin") and gids.size() == 7 and rum != "" and arts_ok and crops_ok and int_ok and town_ok,
 		"аватар бога: %s → %s · Великих підземель %d · плітка: «%s» · городина: %s · інтер'єр: %s · столиця з мурами: %s" % [god_prev.get_file(), god_real.get_file(), gids.size(), rum, crops_ok, int_ok, town_ok])
+
+
+## v0.31: прибудови з дією, бібліотека, робочий стіл, усі ремесла в домі, продаж лише на ринку, прокрутка пітомців.
+func _selftest_v31(tree: SceneTree, pl: Dictionary) -> void:
+	var tb: Dictionary = wd.baronies.filter(func(b): return Defs.SETTLEMENT[b.type].services.has("Ринок"))[0]
+	var had_house := not Estate.house().is_empty()
+	var old_h = Game.state.get("house")
+	Game.state.house = {"barony": int(tb.id), "lvl": 4, "annex": ["library", "coop", "apiary", "training", "kennel", "cellar", "workshop"], "plots": [], "stash": [], "slept": -1}
+	var h := Estate.house()
+	var migrated: bool = not h.annex.has("workshop")
+	var g0 := int(pl.gold)
+	var acts: Array = []
+	for k in ["coop", "apiary", "training", "cellar"]:
+		acts.append(Estate.annex_action(k))
+	var again := Estate.annex_action("coop")
+	var book := Estate.read_book("heroes")
+	var book2 := Estate.read_book("cook")
+	var acts_ok: bool = int(pl.gold) > g0 and again.contains("вже") and book.begins_with("📕") and book2.contains("вже")
+	hud.open_office(tb, "house")
+	await tree.create_timer(0.4).timeout
+	Selftest.shot(self, "31a_office")
+	hud.open_library(tb)
+	await tree.create_timer(0.3).timeout
+	Selftest.shot(self, "31b_library")
+	hud.open_sell(tb)
+	await tree.create_timer(0.3).timeout
+	Selftest.shot(self, "31c_market_sell")
+	hud.close_overlay()
+	enter_place(tb, "interior")
+	await tree.create_timer(0.7).timeout
+	var names: Array = town.buildings.map(func(x): return x.name) if town != null else []
+	Selftest.shot(town if town != null else self, "31d_interior")
+	enter_place(tb, "home")
+	await tree.create_timer(0.7).timeout
+	var yard: Array = town.buildings.map(func(x): return x.name) if town != null else []
+	Selftest.shot(town if town != null else self, "31e_yard")
+	if town != null:
+		town.done = true
+		town.queue_free()
+		town = null
+		visible = true
+		_lab_cl.visible = true
+		set_process(true)
+		hud.set_town_mode(false)
+		cam.make_current()
+	var unique := true
+	for n in names:
+		if yard.has(n):
+			unique = false
+	var crafts_in: bool = names.has("Верстак") and names.has("Ювелірний стіл") and names.has("Алхімічний стіл") and names.has("Кухонна піч") and names.has("Робочий стіл")
+	var yard_ok: bool = not yard.has("Скриня") and not yard.has("Кухня") and yard.has("Курник") and yard.has("Город")
+	var r0 := Guild.rank_i(Guild.state())
+	if old_h is Dictionary:
+		Game.state.house = old_h
+	else:
+		Game.state.erase("house")
+	Selftest.step("v31_home", migrated and acts_ok and crafts_in and yard_ok and unique and r0 >= 0,
+		"міграція: %s · дії: %s · книга: «%s» · у домі: %s · на подвір'ї: %s · без повторів: %s" % [migrated, acts, book, names, yard, unique])

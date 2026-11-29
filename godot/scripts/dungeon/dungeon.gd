@@ -62,6 +62,7 @@ var boss_ref = null
 var floor_cleared := false
 var stats := {"kills": 0, "gold": 0, "xp": 0, "ore": {}, "dmg_dealt": 0.0, "cleared": false, "died": false, "items": []}
 var bot := false               # автотест: герой воює сам
+var _bg_t := 0.0
 var hud = null                 # Hud — вікна героя прямо в підземеллі (I/B/O/U/J/Tab)
 var ally_hits := 0
 var _trail: Array = []         # слід героя (для союзників, щоб обходили стіни)
@@ -239,6 +240,13 @@ func _process(delta: float) -> void:
 	if done or paused:
 		return
 	delta = minf(delta, 0.05)
+	# v0.31: світ живе й поки ти в підземеллі
+	if not bot:
+		Game.state.minutes = float(Game.state.minutes) + delta * float(Game.settings.get("time_flow", 8.0))
+		_bg_t -= delta
+		if _bg_t <= 0.0 and hud != null:
+			_bg_t = 1.0
+			hud.world.tick_world_bg()
 	atk_cd = maxf(0, atk_cd - delta)
 	dash_cd = maxf(0, dash_cd - delta)
 	roll_t = maxf(0, roll_t - delta)
